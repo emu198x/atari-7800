@@ -1,19 +1,188 @@
 # atari-7800
 
-The Atari 7800 family: its shared wiring, the NTSC and PAL boards, and the headless runtime.
+The Atari 7800 ProSystem as Rust crates you can use on their own: its shared
+wiring, the NTSC and PAL boards, and a headless runtime.
 
-| Crate | Registry |
-|---|---|
-| [`emu198x-common-atari-7800`](crates/emu198x-common-atari-7800) | [crates.io](https://crates.io/crates/emu198x-common-atari-7800) |
-| [`emu198x-machine-atari-7800`](crates/emu198x-machine-atari-7800) | [crates.io](https://crates.io/crates/emu198x-machine-atari-7800) |
-| [`emu198x-machine-atari-7800-pal`](crates/emu198x-machine-atari-7800-pal) | [crates.io](https://crates.io/crates/emu198x-machine-atari-7800-pal) |
-| [`emu198x-runtime-atari-7800`](crates/emu198x-runtime-atari-7800) | [crates.io](https://crates.io/crates/emu198x-runtime-atari-7800) |
+| Crate | What it is | Registry |
+|---|---|---|
+| [`emu198x-common-atari-7800`](https://github.com/emu198x/atari-7800/tree/main/crates/emu198x-common-atari-7800) | The shared wiring and state: 6502C, MARIA, RIOT, TIA audio, RAM and cartridge | [crates.io](https://crates.io/crates/emu198x-common-atari-7800) |
+| [`emu198x-machine-atari-7800`](https://github.com/emu198x/atari-7800/tree/main/crates/emu198x-machine-atari-7800) | The fixed NTSC board over the common crate | [crates.io](https://crates.io/crates/emu198x-machine-atari-7800) |
+| [`emu198x-machine-atari-7800-pal`](https://github.com/emu198x/atari-7800/tree/main/crates/emu198x-machine-atari-7800-pal) | The fixed PAL board over the common crate | [crates.io](https://crates.io/crates/emu198x-machine-atari-7800-pal) |
+| [`emu198x-runtime-atari-7800`](https://github.com/emu198x/atari-7800/tree/main/crates/emu198x-runtime-atari-7800) | Family profiles, input mapping, snapshots and the headless runtime | [crates.io](https://crates.io/crates/emu198x-runtime-atari-7800) |
 
-Part of [Emu198x](https://github.com/emu198x/emu198x), a family of
-cycle-accurate retro-computing emulators. Used by the Emu198x Atari 7800 binary and the browser fleet.
+Part of [Emu198x](https://emu198x.github.io/), a family of cycle-accurate
+retro-computing emulators. The Atari 7800 binary and the browser fleet use
+these crates.
 
-Each crate is versioned on its own and bumps only when it changes. Releases go
-through release-plz: merging its release pull request tags the crate and
-publishes it.
+## What it models
+
+This repository is a whole machine, not a chip. The chips come from their own
+crates: [MARIA](https://github.com/emu198x/atari-maria),
+[TIA](https://github.com/emu198x/atari-tia),
+[POKEY](https://github.com/emu198x/atari-pokey), the
+[6502](https://github.com/emu198x/mos-6502) and the
+[RIOT](https://github.com/emu198x/mos-riot-6532). Their accuracy is
+described in their own repositories. This repository adds the wiring.
+
+- **`emu198x-common-atari-7800`:** the memory map (4 KB of RAM at
+  `$1800-$27FF` with its mirror, zero page and stack RAM, TIA, MARIA and RIOT
+  registers, cartridge from `$4000`), the clock, the cartridge and the
+  controller inputs. The native oscillator (14.32 MHz NTSC, 14.19 MHz PAL)
+  drives the loop. MARIA advances every period and gives the CPU its variable
+  clock, the TIA ticks every fourth period and the RIOT follows CPU phase 2.
+  A raster line is 908 periods. WSYNC drives RDY, and the CPU samples HALT
+  separately from releasing and reclaiming the shared bus.
+- **TIA in 7800 mode:** audio and the controller fire buttons only. MARIA
+  does all the video.
+- **Cartridges:** A78 images are configured from their header: flat ROM and
+  SuperGame banking with its RAM and ExROM options, and a POKEY on the
+  cartridge at `$0440`, `$0450`, `$0800` or `$4000`. Headerless dumps fall
+  back on size, for flat ROM and the original SuperGame mapper.
+- **`emu198x-machine-atari-7800` and `-pal`:** one fixed board each. A board
+  refuses a state saved from the other.
+- **`emu198x-runtime-atari-7800`:** the two profiles, the joystick and
+  console input mapping, a snapshot format and a runtime that produces frames
+  and audio packets for a host.
+
+There is no BIOS. The profile calls the machine "BIOS-less in v1" and it
+needs a cartridge.
+
+The two boards are the NTSC and PAL machines. The source makes no distinction
+between revisions of the 7800 or its chips, and I have not checked whether
+any revision behaves differently.
+
+## Using it
+
+```rust
+use emu198x_machine_atari_7800::Atari7800;
+
+// A 32 KB cartridge of NOPs whose vectors point at $8000.
+let mut rom = vec![0xEA; 32768];
+rom[..3].copy_from_slice(&[0x4C, 0x00, 0x80]);
+for vector in [0x7FFA, 0x7FFC, 0x7FFE] {
+    rom[vector..vector + 2].copy_from_slice(&[0x00, 0x80]);
+}
+
+let mut machine = Atari7800::new(rom).expect("a valid cartridge");
+for _ in 0..3 {
+    machine.run_native_frame();
+}
+println!(
+    "{} x {} pixels",
+    machine.framebuffer_width(),
+    machine.framebuffer_height()
+);
+```
+
+The API documentation is on docs.rs for
+[the common crate](https://docs.rs/emu198x-common-atari-7800),
+[the NTSC board](https://docs.rs/emu198x-machine-atari-7800),
+[the PAL board](https://docs.rs/emu198x-machine-atari-7800-pal) and
+[the runtime](https://docs.rs/emu198x-runtime-atari-7800).
+
+## How it is checked
+
+The tests are in each crate's `tests/` folder and source files. The machine
+crates have only a few tests, which boot the board and check its state. The tests name no
+hardware source of their own, so most rows say what the test does.
+
+| Area | Crate | What it checks |
+|---|---|---|
+| Boots, reads its reset vector, walks a display list list over DMA and draws a frame, on project-owned synthetic cartridges | common, runtime, both boards | The tests' own expectations. They need no firmware or commercial cartridge |
+| Boot of a real cartridge | common | The test is `#[ignore]`d and needs a cartridge you supply; it checks that the frame shows several colours, as a sign the display list is walked |
+| Display list interrupts reach an executed handler and the pixels | common | The tests' own expectations |
+| Frozen state and output of the original engine (frames, audio samples, state) for both regions | runtime | Captures taken from the engine before this repository was split out, at commit `056bf9b7f`. This guards against change; it is not a comparison with hardware |
+| Host audio packet rate against native sample production | runtime | The test's own arithmetic |
+| Snapshot round trips and restore across regions | runtime, boards | The tests' own expectations |
+| TIA audio and fire-button reads | common | The code says it is ported from MAME's `a7800` |
+
+No test here compares the machine with a recording from a real 7800.
+
+## Known accuracy bugs
+
+Every Emu198x chip shares one issue tracker, in the
+[emulator's repository](https://github.com/emu198x/emu198x/issues?q=is%3Aissue%20is%3Aopen%20label%3Achip%3Aatari-7800),
+where this repository's issues carry the `chip:atari-7800` label. This list
+was last checked against it on 10 December 2026. The first issue below was
+last edited on 27 October 2026, and I have not re-run its probe.
+
+- **A cartridge's POKEY is silent in the host audio.** The POKEY on a
+  cartridge is instantiated, mapped and clocked, but the runtime never mixes
+  it into the audio packet it sends. POKEY-only guests are silent and mixed
+  guests sound like TIA alone. *Applies to the runtime and common crates.*
+  ([emu198x#193](https://github.com/emu198x/emu198x/issues/193))
+- **A zip file is loaded as the cartridge.** Given a `.zip` holding one
+  cartridge, the 7800 treats the zip's own bytes as the cartridge, exits 0 and
+  shows striped garbage. Other machines open the archive or refuse it.
+  ([emu198x#2639](https://github.com/emu198x/emu198x/issues/2639))
+
+## Uncertainties
+
+These are places where I don't know that the machine is right.
+
+- **MARIA timing.** DMA timing has been compared with another implementation,
+  not with a hardware-qualified timing ROM, and NMI timing has not been
+  measured across production revisions. The machine inherits both, and
+  there is no independent per-line comparison of its output.
+  ([emu198x#196](https://github.com/emu198x/emu198x/issues/196),
+  [emu198x#197](https://github.com/emu198x/emu198x/issues/197),
+  [emu198x#431](https://github.com/emu198x/emu198x/issues/431))
+- **Where the PAL picture sits vertically.** The PAL offset in MARIA uses an
+  estimate and has not been measured on PAL hardware.
+  ([emu198x#2533](https://github.com/emu198x/emu198x/issues/2533))
+- **NMI delivery.** A comment in the common crate says physical NMI pulse
+  timing and variable-clock POKEY integration "remain open" and that the NMI
+  seam "still samples events once per line". I have not confirmed that this
+  is still true.
+- **The frozen captures.** They fix what the engine did before the split. They
+  say nothing on whether that was right.
+
+## Not modelled
+
+- **The Absolute and Activision cartridge mappers.** Only flat and SuperGame
+  banking exist.
+  ([emu198x#433](https://github.com/emu198x/emu198x/issues/433))
+  The code also refuses A78 bankset ROMs and dual-POKEY cartridges, and any
+  other mapper, with an error ("not yet supported", "Unsupported A78 mapper").
+- **A second controller, keypad and console accessories.** Only the first
+  controller is exposed.
+  ([emu198x#434](https://github.com/emu198x/emu198x/issues/434))
+- **The BIOS overlay.** No supplied BIOS is used.
+  ([emu198x#436](https://github.com/emu198x/emu198x/issues/436))
+- **The High Score Cartridge.**
+  ([emu198x#437](https://github.com/emu198x/emu198x/issues/437))
+- **The XG-1 light gun and paddles.**
+  ([emu198x#438](https://github.com/emu198x/emu198x/issues/438))
+- **The 7800's Atari 2600 compatibility mode.** Emu198x has a separate 2600
+  emulator.
+  ([emu198x#2533](https://github.com/emu198x/emu198x/issues/2533))
+
+## Reporting a difference from real hardware
+
+Open an issue on
+[emu198x/emu198x](https://github.com/emu198x/emu198x/issues/new/choose),
+whether you use these crates on their own or inside the emulator. This
+repository takes pull requests but not issues, so that every report is in
+one place and nobody has to know which chip is at fault before filing.
+
+The most useful reports name the 7800 model and its region, include the
+cartridge or program, and say what real hardware does and how you know: a
+manual page, a recording, or a test from a suite.
+
+## Contributing
+
+See the [contributing guide](https://github.com/emu198x/.github/blob/main/CONTRIBUTING.md).
+A fix should cite the hardware source it follows and come with a test that
+fails without it.
+
+## Releases and licence
+
+Each crate is versioned on its own and bumps only when it changes; see the
+changelogs in the
+[machine](https://github.com/emu198x/atari-7800/blob/main/crates/emu198x-machine-atari-7800/CHANGELOG.md)
+and
+[runtime](https://github.com/emu198x/atari-7800/blob/main/crates/emu198x-runtime-atari-7800/CHANGELOG.md)
+crate folders. Releases go through release-plz: merging its release pull
+request tags each changed crate and publishes it.
 
 Licensed GPL-2.0-or-later.
