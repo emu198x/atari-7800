@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.46.2...emu198x-runtime-atari-7800-v0.47.0) - 2026-12-18
+
+### Added
+
+- [**breaking**] show the Atari 7800 in all 256 of MARIA's colours
+
 ## [0.2.0](https://github.com/emu198x/emu198x/releases/tag/runtime-atari-7800-v0.2.0) - 2026-06-04
 
 ### Added
