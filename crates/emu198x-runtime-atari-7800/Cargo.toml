@@ -15,7 +15,7 @@ readme = "../../README.md"
 emu198x-common-atari-7800 = { path = "../emu198x-common-atari-7800", version = "0.46.0" }
 emu198x-machine-atari-7800-pal = { path = "../emu198x-machine-atari-7800-pal", version = "0.46.0" }
 emu198x-shell = { workspace = true }
-emu198x-atari-maria = "0.1.0"
+emu198x-atari-maria = "0.2.0"
 emu198x-machine-atari-7800 = { path = "../emu198x-machine-atari-7800", version = "0.46.0" }
 postcard = { workspace = true }
 serde = { workspace = true }

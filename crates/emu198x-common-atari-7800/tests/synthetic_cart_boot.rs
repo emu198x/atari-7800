@@ -8,16 +8,15 @@
 //! so the side borders stay black. Driving a display list would test the DMA engine,
 //! which is a different claim from "this machine starts".
 //!
-//! MARIA shares the TIA's colour encoding and palette, so the shade here
-//! is the same one the 2600 test expects. The chips differ; the claim
-//! does not.
+//! MARIA's colour register is laid out like the TIA's, but MARIA uses all
+//! four luminance bits, so its shades are its own and not the 2600 test's.
 
 use std::path::PathBuf;
 
 use emu198x_common_atari_7800::{Atari7800Region, Atari7800State};
 
-/// NTSC palette entry `$0E`, selected by writing `$1C` to `BACKGRND`.
-const EXPECTED: u32 = 0xFFD4_D478;
+/// NTSC palette entry `$1C`, written to `BACKGRND`.
+const EXPECTED: u32 = 0xFFE2_D65C;
 
 fn cart() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

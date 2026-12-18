@@ -60,7 +60,7 @@ fn requested_interrupts_reach_pixels() {
                     Atari7800Region::Ntsc => &emu198x_atari_maria::NTSC_PALETTE,
                     Atari7800Region::Pal => &emu198x_atari_maria::PAL_PALETTE,
                 };
-                assert_ne!(palette[0x42 >> 1], palette[0x8a >> 1]);
+                assert_ne!(palette[0x42], palette[0x8a]);
                 let mut descriptors = 0;
                 let mut requests = 0;
                 let mut last_request = None;
@@ -104,11 +104,7 @@ fn requested_interrupts_reach_pixels() {
                         let y = u32::from(line - 16) + maria_region.border_top();
                         let index = (y * maria_region.framebuffer_width() + x) as usize;
                         let expected = if requests % 2 == 0 { 0x42 } else { 0x8a };
-                        samples.push((
-                            index,
-                            palette[expected >> 1],
-                            palette[usize::from(last_colour >> 1)],
-                        ));
+                        samples.push((index, palette[expected], palette[usize::from(last_colour)]));
                     }
                 }
                 assert_eq!(samples.len(), 192, "complete visible line inventory");
