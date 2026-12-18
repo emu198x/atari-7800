@@ -128,9 +128,9 @@ def plate_bitmap(prefix: str = "EMU") -> list[list[int]]:
 # Atari 7800
 # --------------------------------------------------------------------------
 
-# MARIA shares the GTIA colour encoding. Against this workspace's MARIA
-# palette table `$A2` is #1c4c78, the nearest blue to #0d4a7d.
-A7800_PAPER, A7800_FILL, A7800_INK = 0x0E, 0xA2, 0x00
+# MARIA's colour register is hue then luminance. Against MARIA's NTSC palette
+# (emu198x-atari-maria 0.2.0), `$93` is #043c87, the nearest blue to #0d4a7d.
+A7800_PAPER, A7800_FILL, A7800_INK = 0x0E, 0x93, 0x00
 A7800_COLOUR = {PAPER: 0, FILL: 1, INK: 2}  # transparent, P0C1, P0C2
 
 A7800_CART_BASE = 0x4000

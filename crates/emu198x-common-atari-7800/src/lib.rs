@@ -596,13 +596,10 @@ mod tests {
                 Atari7800Region::Ntsc => &emu198x_atari_maria::NTSC_PALETTE,
                 Atari7800Region::Pal => &emu198x_atari_maria::PAL_PALETTE,
             };
-            assert_eq!(
-                &sys.framebuffer()[start..start + 8],
-                &[palette[0xce >> 1]; 8]
-            );
+            assert_eq!(&sys.framebuffer()[start..start + 8], &[palette[0xce]; 8]);
             assert_eq!(
                 &sys.framebuffer()[start + 8..start + 16],
-                &[palette[0x4e >> 1]; 8]
+                &[palette[0x4e]; 8]
             );
         }
     }
@@ -812,7 +809,7 @@ mod tests {
             for y in top..top + emu198x_atari_maria::ACTIVE_HEIGHT as usize {
                 let row = &sys.maria.framebuffer()[y * width..(y + 1) * width];
                 let active = row[width / 2];
-                assert!([palette[0x4e >> 1], palette[0x8e >> 1]].contains(&active));
+                assert!([palette[0x4e], palette[0x8e]].contains(&active));
                 assert_ne!(
                     previous,
                     Some(active),
@@ -830,7 +827,7 @@ mod tests {
                         .1;
                     assert_eq!(
                         *pixel,
-                        palette[usize::from(colour >> 1)],
+                        palette[usize::from(colour)],
                         "live background at row {y}, x {x}"
                     );
                 }
