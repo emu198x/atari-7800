@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.47.0...emu198x-runtime-atari-7800-v0.48.0) - 2026-12-22
+
+### Added
+
+- [**breaking**] move the runtime to shell 0.45
+
 ## [0.47.0](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.46.2...emu198x-runtime-atari-7800-v0.47.0) - 2026-12-18
 
 ### Added

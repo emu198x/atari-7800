@@ -5,7 +5,7 @@ edition.workspace = true
 # Published, and versioned on its own, since 2026-11-03, when the Atari
 # 7800 moved to its own repository
 # (knowledge/decisions/workspace-shape.md, § Amendment 2026-11-02).
-version = "0.47.0"
+version = "0.48.0"
 license.workspace = true
 repository.workspace = true
 # The repository README, so crates.io shows the same page as GitHub.
