@@ -81,7 +81,7 @@ fn two_players_press_different_things_at_once() {
 }
 
 #[test]
-fn keys_and_unnumbered_ports_are_player_1() {
+fn keys_and_port_0_are_player_1_and_there_is_no_port_3() {
     let mut runtime = Atari7800Runtime::new(Model::A7800Ntsc, cartridge()).expect("cartridge");
     let key = |name: &'static str, pressed| InputEvent::Key {
         name: name.into(),
@@ -90,4 +90,5 @@ fn keys_and_unnumbered_ports_are_player_1() {
     assert_eq!(guest_sees(&mut runtime, &[key("arrowleft", true)]).0, 0xBF);
     assert_eq!(guest_sees(&mut runtime, &[key("arrowleft", false)]).0, 0xFF);
     assert_eq!(guest_sees(&mut runtime, &[button(0, "down", true)]).0, 0xDF);
+    assert_eq!(guest_sees(&mut runtime, &[button(3, "up", true)]).0, 0xDF);
 }

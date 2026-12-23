@@ -4,11 +4,12 @@
 //! cache mirrors what is held and re-applies the whole of whichever part an
 //! event changed.
 //!
-//! [`InputEvent::Button`] names a port: 2 is player 2, and any other is
-//! player 1, so hosts that number their only port 0 or 1 both work.
-//! [`InputEvent::Key`] (keyboard-as-pad convenience) has no port and is
-//! player 1. The console switches are on neither controller and answer to any
-//! port. The two buttons are `fire`/`fire1` and `fire2`.
+//! [`InputEvent::Button`] names a port: 1 is player 1 and 2 is player 2. Port
+//! 0 is the primary controller on every Emu198x machine, here player 1. The
+//! 7800 has no others, so any other port is ignored. [`InputEvent::Key`]
+//! (keyboard-as-pad convenience) has no port and is player 1. The console
+//! switches are on neither controller and answer to either port. The two
+//! buttons are `fire`/`fire1` and `fire2`.
 
 use crate::machine::Atari7800Machine as Atari7800;
 use emu198x_common_atari_7800::Controller;
@@ -42,10 +43,14 @@ impl ControllerCache {
         }
     }
 
-    /// Records `name`'s new state. Returns what it changed, or `None` when
-    /// `name` is not a control.
+    /// Records `name`'s new state. Returns what it changed, or `None` when the
+    /// 7800 has no such port or control.
     fn set_control(&mut self, port: u8, name: &str, pressed: bool) -> Option<Changed> {
-        let port = if port == 2 { 2 } else { 1 };
+        let port = match port {
+            0 | 1 => 1,
+            2 => 2,
+            _ => return None,
+        };
         let held = &mut self.controllers[usize::from(port - 1)];
         let (control, changed) = match name {
             "up" | "arrowup" => (&mut held.up, Changed::Controller(port)),
@@ -112,5 +117,6 @@ mod tests {
         assert_eq!(cache.set_control(1, "select", true), Some(Changed::Console));
         assert!(cache.select);
         assert_eq!(cache.set_control(1, "hyperspace", true), None);
+        assert_eq!(cache.set_control(3, "fire", true), None);
     }
 }
