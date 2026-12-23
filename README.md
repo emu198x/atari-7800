@@ -40,8 +40,8 @@ described in their own repositories. This repository adds the wiring.
   back on size, for flat ROM and the original SuperGame mapper.
 - **`emu198x-machine-atari-7800` and `-pal`:** one fixed board each. A board
   refuses a state saved from the other.
-- **`emu198x-runtime-atari-7800`:** the two profiles, the joystick and
-  console input mapping, a snapshot format and a runtime that produces frames
+- **`emu198x-runtime-atari-7800`:** the two profiles, input mapping for two
+  two-button controllers and the console switches, a snapshot format and a runtime that produces frames
   and audio packets for a host.
 
 There is no BIOS. The profile calls the machine "BIOS-less in v1" and it
