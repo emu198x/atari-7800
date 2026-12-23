@@ -1,57 +1,68 @@
-//! Atari 7800 joystick / console-switch input mapping.
+//! Atari 7800 controller and console-switch input mapping.
 //!
-//! `emu198x-machine-atari-7800` exposes *full-state* setters — `set_joystick(up,
-//! down, left, right)` (P0, active-low on RIOT port A) and
-//! `set_console(reset, select, pause)` — so the host cache mirrors the
-//! current control state and re-applies the whole vector on every event.
+//! The machine takes everything held on a controller at once, so the host
+//! cache mirrors what is held and re-applies the whole of whichever part an
+//! event changed.
 //!
-//! Both [`InputEvent::Button`] (the canonical joystick door) and
-//! [`InputEvent::Key`] (keyboard-as-pad convenience) are accepted. Player 1's
-//! two fire buttons map via `fire`/`fire1` and `fire2`; the P1 port (second
-//! controller) is not yet exposed by `emu198x-machine-atari-7800`.
+//! [`InputEvent::Button`] names a port: 2 is player 2, and any other is
+//! player 1, so hosts that number their only port 0 or 1 both work.
+//! [`InputEvent::Key`] (keyboard-as-pad convenience) has no port and is
+//! player 1. The console switches are on neither controller and answer to any
+//! port. The two buttons are `fire`/`fire1` and `fire2`.
 
 use crate::machine::Atari7800Machine as Atari7800;
+use emu198x_common_atari_7800::Controller;
 use emu198x_shell::InputEvent;
 
-/// Host-side mirror of the P0 joystick directions, fire buttons + console
-/// switches.
+/// Host-side mirror of both controllers and the console switches.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ControllerCache {
-    up: bool,
-    down: bool,
-    left: bool,
-    right: bool,
-    fire: bool,
-    fire2: bool,
+    /// Players 1 and 2.
+    controllers: [Controller; 2],
     reset: bool,
     select: bool,
     pause: bool,
 }
 
+/// The part of the machine an event changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Changed {
+    /// The controller in this port, 1 or 2.
+    Controller(u8),
+    Console,
+}
+
 impl ControllerCache {
-    fn apply(self, machine: &mut Atari7800) {
-        machine.set_joystick(self.up, self.down, self.left, self.right);
-        machine.set_fire(self.fire);
-        machine.set_fire2(self.fire2);
-        machine.set_console(self.reset, self.select, self.pause);
+    fn apply(self, changed: Changed, machine: &mut Atari7800) {
+        match changed {
+            Changed::Controller(port) => {
+                machine.set_controller(port, self.controllers[usize::from(port - 1)]);
+            }
+            Changed::Console => machine.set_console(self.reset, self.select, self.pause),
+        }
     }
 
-    /// Records `name`'s new state. Returns `true` when `name` mapped to a
-    /// control (so the machine needs a re-apply), `false` otherwise.
-    fn set_control(&mut self, name: &str, pressed: bool) -> bool {
-        match name {
-            "up" | "arrowup" => self.up = pressed,
-            "down" | "arrowdown" => self.down = pressed,
-            "left" | "arrowleft" => self.left = pressed,
-            "right" | "arrowright" => self.right = pressed,
-            "fire" | "fire1" | "button" | "trigger" => self.fire = pressed,
-            "fire2" | "button2" => self.fire2 = pressed,
-            "reset" => self.reset = pressed,
-            "select" => self.select = pressed,
-            "pause" => self.pause = pressed,
-            _ => return false,
-        }
-        true
+    /// Records `name`'s new state. Returns what it changed, or `None` when
+    /// `name` is not a control.
+    fn set_control(&mut self, port: u8, name: &str, pressed: bool) -> Option<Changed> {
+        let port = if port == 2 { 2 } else { 1 };
+        let held = &mut self.controllers[usize::from(port - 1)];
+        let (control, changed) = match name {
+            "up" | "arrowup" => (&mut held.up, Changed::Controller(port)),
+            "down" | "arrowdown" => (&mut held.down, Changed::Controller(port)),
+            "left" | "arrowleft" => (&mut held.left, Changed::Controller(port)),
+            "right" | "arrowright" => (&mut held.right, Changed::Controller(port)),
+            "fire" | "fire1" | "button" | "trigger" => {
+                (&mut held.button_1, Changed::Controller(port))
+            }
+            "fire2" | "button2" => (&mut held.button_2, Changed::Controller(port)),
+            "reset" => (&mut self.reset, Changed::Console),
+            "select" => (&mut self.select, Changed::Console),
+            "pause" => (&mut self.pause, Changed::Console),
+            _ => return None,
+        };
+        *control = pressed;
+        Some(changed)
     }
 }
 
@@ -60,14 +71,17 @@ pub(crate) fn apply_input_event(
     cache: &mut ControllerCache,
     event: &InputEvent,
 ) {
-    // Only P0 is exposed by the machine today, so the port is ignored.
-    let (name, pressed) = match event {
-        InputEvent::Button { name, pressed, .. } => (name.to_ascii_lowercase(), *pressed),
-        InputEvent::Key { name, pressed } => (name.to_ascii_lowercase(), *pressed),
+    let (port, name, pressed) = match event {
+        InputEvent::Button {
+            port,
+            name,
+            pressed,
+        } => (*port, name.to_ascii_lowercase(), *pressed),
+        InputEvent::Key { name, pressed } => (1, name.to_ascii_lowercase(), *pressed),
         _ => return,
     };
-    if cache.set_control(&name, pressed) {
-        cache.apply(machine);
+    if let Some(changed) = cache.set_control(port, &name, pressed) {
+        cache.apply(changed, machine);
     }
 }
 
@@ -76,22 +90,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_directions_and_switches() {
+    fn maps_directions_buttons_and_switches() {
         let mut cache = ControllerCache::default();
-        assert!(cache.set_control("up", true));
-        assert!(cache.up);
-        assert!(cache.set_control("arrowleft", true));
-        assert!(cache.left);
-        assert!(cache.set_control("select", true));
+        let player_1 = Some(Changed::Controller(1));
+        assert_eq!(cache.set_control(1, "up", true), player_1);
+        assert_eq!(cache.set_control(1, "arrowleft", true), player_1);
+        assert_eq!(cache.set_control(1, "fire", true), player_1);
+        assert_eq!(cache.set_control(1, "fire2", true), player_1);
+        assert_eq!(
+            cache.controllers[0],
+            Controller {
+                up: true,
+                left: true,
+                button_1: true,
+                button_2: true,
+                ..Controller::default()
+            }
+        );
+        assert_eq!(cache.set_control(1, "up", false), player_1);
+        assert!(!cache.controllers[0].up);
+        assert_eq!(cache.set_control(1, "select", true), Some(Changed::Console));
         assert!(cache.select);
-        assert!(cache.set_control("up", false));
-        assert!(!cache.up);
-        // Fire buttons map to player 1's two proline buttons.
-        assert!(cache.set_control("fire", true));
-        assert!(cache.fire);
-        assert!(cache.set_control("fire2", true));
-        assert!(cache.fire2);
-        // Unknown names are ignored (no re-apply).
-        assert!(!cache.set_control("hyperspace", true));
+        assert_eq!(cache.set_control(1, "hyperspace", true), None);
     }
 }

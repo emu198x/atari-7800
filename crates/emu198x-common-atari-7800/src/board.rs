@@ -89,6 +89,10 @@ impl<B: Atari7800Board> Atari7800Core<B> {
     pub fn set_joystick(&mut self, up: bool, down: bool, left: bool, right: bool) {
         self.state.set_joystick(up, down, left, right)
     }
+    /// Set everything held on the controller in port 1 or 2.
+    pub fn set_controller(&mut self, port: u8, held: Controller) {
+        self.state.set_controller(port, held)
+    }
     /// Delegate to the unchanged hardware state.
     pub fn set_console(&mut self, reset: bool, select: bool, pause: bool) {
         self.state.set_console(reset, select, pause)

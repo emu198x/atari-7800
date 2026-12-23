@@ -101,6 +101,24 @@ impl Atari7800Region {
     }
 }
 
+/// What is held on one ProLine controller: a joystick and two buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Controller {
+    /// Joystick up.
+    pub up: bool,
+    /// Joystick down.
+    pub down: bool,
+    /// Joystick left.
+    pub left: bool,
+    /// Joystick right.
+    pub right: bool,
+    /// The first button, which is also a 2600 joystick's only one.
+    pub button_1: bool,
+    /// The second button.
+    pub button_2: bool,
+}
+
 /// Atari 7800 machine.
 #[derive(Serialize, Deserialize)]
 pub struct Atari7800State {
@@ -377,21 +395,38 @@ impl Atari7800State {
         ((self.region.master_hz() + 228) / 456) as u32
     }
 
-    /// Set P0 joystick direction. Active-low on RIOT port A bits 4-7.
+    /// Set player 1's joystick direction. See
+    /// [`set_controller`](Self::set_controller) for either player.
     #[allow(clippy::fn_params_excessive_bools)]
     pub fn set_joystick(&mut self, up: bool, down: bool, left: bool, right: bool) {
-        let mut val = self.riot.input_a | 0xF0;
-        if up {
-            val &= !0x10;
-        }
-        if down {
-            val &= !0x20;
-        }
-        if left {
-            val &= !0x40;
-        }
-        if right {
-            val &= !0x80;
+        self.set_directions(4, [up, down, left, right]);
+    }
+
+    /// Set everything held on the controller in `port`: 1 is the left socket,
+    /// player 1, and 2 the right. Any other port is ignored.
+    ///
+    /// Directions are active-low on RIOT port A, player 1 in bits 4-7 and
+    /// player 2 in bits 0-3, each in the order up, down, left, right (Atari,
+    /// *Stella Programmer's Guide*, 1979, the table for reading `SWCHA`). The
+    /// buttons are read through the TIA.
+    pub fn set_controller(&mut self, port: u8, held: Controller) {
+        let shift = match port {
+            1 => 4,
+            2 => 0,
+            _ => return,
+        };
+        self.set_directions(shift, [held.up, held.down, held.left, held.right]);
+        self.tia_audio.set_button(port, 1, held.button_1);
+        self.tia_audio.set_button(port, 2, held.button_2);
+    }
+
+    /// Set one controller's four directions, leaving the other's alone.
+    fn set_directions(&mut self, shift: u8, held: [bool; 4]) {
+        let mut val = self.riot.input_a | (0x0F << shift);
+        for (bit, held) in held.into_iter().enumerate() {
+            if held {
+                val &= !(1 << (usize::from(shift) + bit));
+            }
         }
         self.riot.input_a = val;
     }
@@ -1519,6 +1554,70 @@ mod tests {
         assert_eq!(sys.riot.input_a & 0x10, 0);
         sys.set_joystick(false, false, false, false);
         assert_eq!(sys.riot.input_a & 0xF0, 0xF0);
+    }
+
+    #[test]
+    fn the_guest_reads_two_controllers_independently() {
+        let up_and_1 = Controller {
+            up: true,
+            button_1: true,
+            ..Controller::default()
+        };
+        let right_and_2 = Controller {
+            right: true,
+            button_2: true,
+            ..Controller::default()
+        };
+        let mut sys = Atari7800State::new(trap_rom_32k(), Atari7800Region::Ntsc).expect("init");
+        // SWCHA, then INPT0 to INPT5.
+        let read = |sys: &mut Atari7800State| {
+            [0x280, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D].map(|address| {
+                let value = sys.mem_read(address);
+                if address == 0x280 {
+                    value
+                } else {
+                    value & 0x80
+                }
+            })
+        };
+        assert_eq!(read(&mut sys), [0xFF, 0, 0, 0, 0, 0x80, 0x80]);
+
+        sys.set_controller(2, right_and_2);
+        assert_eq!(read(&mut sys), [0xF7, 0, 0, 0x80, 0, 0x80, 0]);
+        sys.set_controller(1, up_and_1);
+        assert_eq!(read(&mut sys), [0xE7, 0, 0x80, 0x80, 0, 0, 0]);
+
+        // Player 1's older setters leave player 2 alone.
+        sys.set_joystick(false, false, false, false);
+        sys.set_fire(false);
+        assert_eq!(read(&mut sys), [0xF7, 0, 0, 0x80, 0, 0x80, 0]);
+        // There is no third socket.
+        sys.set_controller(3, up_and_1);
+        assert_eq!(read(&mut sys), [0xF7, 0, 0, 0x80, 0, 0x80, 0]);
+        sys.set_controller(2, Controller::default());
+        assert_eq!(read(&mut sys), [0xFF, 0, 0, 0, 0, 0x80, 0x80]);
+    }
+
+    #[test]
+    fn every_direction_has_its_own_line_on_each_port() {
+        let mut sys = Atari7800State::new(trap_rom_32k(), Atari7800Region::Ntsc).expect("init");
+        for (port, first_bit) in [(1, 4), (2, 0)] {
+            for direction in 0..4 {
+                let held = |n| n == direction;
+                sys.set_controller(
+                    port,
+                    Controller {
+                        up: held(0),
+                        down: held(1),
+                        left: held(2),
+                        right: held(3),
+                        ..Controller::default()
+                    },
+                );
+                assert_eq!(sys.mem_read(0x280), !(1 << (first_bit + direction)));
+            }
+            sys.set_controller(port, Controller::default());
+        }
     }
 
     #[test]

@@ -79,6 +79,10 @@ impl Atari7800Machine {
     pub fn set_joystick(&mut self, up: bool, down: bool, left: bool, right: bool) {
         dispatch!(self,m=>m.set_joystick(up, down, left, right))
     }
+    /// Set everything held on the controller in port 1 or 2.
+    pub fn set_controller(&mut self, port: u8, held: Controller) {
+        dispatch!(self,m=>m.set_controller(port, held))
+    }
     /// Delegate to the active board.
     pub fn set_console(&mut self, reset: bool, select: bool, pause: bool) {
         dispatch!(self,m=>m.set_console(reset, select, pause))
