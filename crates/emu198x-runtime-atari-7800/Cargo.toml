@@ -5,18 +5,18 @@ edition.workspace = true
 # Published, and versioned on its own, since 2026-11-03, when the Atari
 # 7800 moved to its own repository
 # (knowledge/decisions/workspace-shape.md, § Amendment 2026-11-02).
-version = "0.48.0"
+version = "0.48.1"
 license.workspace = true
 repository.workspace = true
 # The repository README, so crates.io shows the same page as GitHub.
 readme = "../../README.md"
 
 [dependencies]
-emu198x-common-atari-7800 = { path = "../emu198x-common-atari-7800", version = "0.47.0" }
-emu198x-machine-atari-7800-pal = { path = "../emu198x-machine-atari-7800-pal", version = "0.47.0" }
+emu198x-common-atari-7800 = { path = "../emu198x-common-atari-7800", version = "0.47.1" }
+emu198x-machine-atari-7800-pal = { path = "../emu198x-machine-atari-7800-pal", version = "0.47.1" }
 emu198x-shell = "0.45.0"
 emu198x-atari-maria = "0.2.0"
-emu198x-machine-atari-7800 = { path = "../emu198x-machine-atari-7800", version = "0.47.0" }
+emu198x-machine-atari-7800 = { path = "../emu198x-machine-atari-7800", version = "0.47.1" }
 postcard = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-common-atari-7800"
-version = "0.47.0"
+version = "0.47.1"
 dependencies = [
  "emu198x-atari-maria",
  "emu198x-atari-pokey",
@@ -233,14 +233,14 @@ dependencies = [
 
 [[package]]
 name = "emu198x-machine-atari-7800"
-version = "0.47.0"
+version = "0.47.1"
 dependencies = [
  "emu198x-common-atari-7800",
 ]
 
 [[package]]
 name = "emu198x-machine-atari-7800-pal"
-version = "0.47.0"
+version = "0.47.1"
 dependencies = [
  "emu198x-common-atari-7800",
 ]
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-runtime-atari-7800"
-version = "0.48.0"
+version = "0.48.1"
 dependencies = [
  "emu198x-atari-maria",
  "emu198x-common-atari-7800",
