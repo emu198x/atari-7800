@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.3](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.48.2...emu198x-runtime-atari-7800-v0.48.3) - 2026-12-31
+
+### Fixed
+
+- play a cartridge's POKEY through the console's sound
+
 ## [0.48.2](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.48.1...emu198x-runtime-atari-7800-v0.48.2) - 2026-12-30
 
 ### Performance
