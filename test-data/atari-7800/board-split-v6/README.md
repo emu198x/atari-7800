@@ -23,7 +23,9 @@ fails on missing fixtures.
 Both regions include active MARIA display-list DMA, controller/console input,
 RAM, TIA audio and a header-selected cartridge POKEY at $4000. The audio file
 also records the POKEY native sample bits drained after those three fields;
-this does not claim the existing runtime mixes POKEY into its host packet.
+the runtime did not mix them into its host packets then. It does now, so the
+test checks the POKEY samples bit for bit, then takes them out of the mix and
+checks that the recorded TIA level is left. The audio files are unchanged.
 
 - `atari-7800-ntsc.after.state`: SHA-256 `6a16c023067d1c9b77c9fc60e883947513986545f6948d02f7db6875ba66c85b`
 - `atari-7800-ntsc.audio`: SHA-256 `8ba04d5e912f9d191291512dfe3061f2b61e90a62754fa20eb651e4fd918dd74`

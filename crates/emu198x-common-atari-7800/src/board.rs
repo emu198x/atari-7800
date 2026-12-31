@@ -82,6 +82,14 @@ impl<B: Atari7800Board> Atari7800Core<B> {
         self.state.take_pokey_audio_samples()
     }
     /// Delegate to the unchanged hardware state.
+    pub const fn cartridge_audio(&self) -> &CartridgeAudioMixer {
+        self.state.cartridge_audio()
+    }
+    /// Delegate to the unchanged hardware state.
+    pub fn restore_cartridge_audio(&mut self, mixer: CartridgeAudioMixer) {
+        self.state.restore_cartridge_audio(mixer);
+    }
+    /// Delegate to the unchanged hardware state.
     pub fn audio_sample_rate(&self) -> u32 {
         self.state.audio_sample_rate()
     }

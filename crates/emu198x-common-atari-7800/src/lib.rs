@@ -49,9 +49,11 @@
 //! on the staged correction; the NMI seam still samples events once per line.
 
 mod cartridge;
+mod cartridge_audio;
 mod tia_audio;
 
 pub use cartridge::{Cartridge, PokeyLocation};
+pub use cartridge_audio::CartridgeAudioMixer;
 pub use tia_audio::TiaAudio;
 
 pub use emu198x_atari_maria::{Maria, MariaRegion};
@@ -128,6 +130,10 @@ pub struct Atari7800State {
     tia_audio: TiaAudio,
     pokey: Option<Pokey>,
     pokey_location: Option<PokeyLocation>,
+    /// Saved beside this state, not in it, so that saves from before the mixer
+    /// still load. See [`Self::cartridge_audio`].
+    #[serde(skip)]
+    cartridge_audio: CartridgeAudioMixer,
     cart: Cartridge,
     #[serde(with = "BigArray")]
     ram_zp: [u8; 192],
@@ -175,6 +181,7 @@ impl Atari7800State {
             tia_audio: TiaAudio::new(),
             pokey,
             pokey_location,
+            cartridge_audio: CartridgeAudioMixer::default(),
             cart,
             ram_zp: [0; 192],
             ram_stack: [0; 192],
@@ -226,6 +233,11 @@ impl Atari7800State {
         self.cpu_bus_released = old_cpu_halted;
         if self.master_clock.is_multiple_of(4) {
             self.tia_audio.tick();
+            if self.pokey.is_some()
+                && let Some(&level) = self.tia_audio.take_samples().last()
+            {
+                self.cartridge_audio.set_tia_level(level);
+            }
         }
 
         if self.maria.phi1 {
@@ -257,7 +269,12 @@ impl Atari7800State {
             self.frame_count += 1;
         }
         if let Some(pokey) = &mut self.pokey {
+            let finished = pokey.buffer_len();
             pokey.sample_tick();
+            self.cartridge_audio.tick();
+            if pokey.buffer_len() > finished {
+                self.cartridge_audio.end_sample();
+            }
         }
     }
 
@@ -376,22 +393,49 @@ impl Atari7800State {
         self.maria.framebuffer_height()
     }
 
-    /// Drain the TIA's mono audio samples produced since the previous call.
+    /// Drain the console's mono audio produced since the previous call: the
+    /// TIA, mixed with the POKEY if the cartridge has one. The rate is
+    /// [`Self::audio_sample_rate`].
     pub fn take_audio_samples(&mut self) -> Vec<f32> {
-        self.tia_audio.take_samples()
+        let Some(pokey) = &mut self.pokey else {
+            return self.tia_audio.take_samples();
+        };
+        pokey.take_channel_buffers();
+        self.cartridge_audio.mix(self.region, pokey.take_buffer())
     }
 
-    /// Drain audio from an optional cartridge POKEY at its native 48 kHz.
+    /// Drain an optional cartridge POKEY on its own, at 48 kHz.
+    /// [`Self::take_audio_samples`] already includes it: samples taken here are
+    /// gone from the mix.
     pub fn take_pokey_audio_samples(&mut self) -> Vec<f32> {
-        self.pokey
-            .as_mut()
-            .map_or_else(Vec::new, Pokey::take_buffer)
+        self.cartridge_audio.discard();
+        self.pokey.as_mut().map_or_else(Vec::new, |pokey| {
+            pokey.take_channel_buffers();
+            pokey.take_buffer()
+        })
     }
 
-    /// Mean TIA sample rate: two samples per 228 TIA colour clocks, with
-    /// four oscillator periods per colour clock. MARIA has a separate raster.
+    /// The part-finished TIA sample that is mixed with a cartridge's POKEY.
+    /// Serializing this state leaves it out, so save it alongside.
+    #[must_use]
+    pub const fn cartridge_audio(&self) -> &CartridgeAudioMixer {
+        &self.cartridge_audio
+    }
+
+    /// Put back what [`Self::cartridge_audio`] returned.
+    pub fn restore_cartridge_audio(&mut self, mixer: CartridgeAudioMixer) {
+        self.cartridge_audio = mixer;
+    }
+
+    /// Rate of [`Self::take_audio_samples`]: 48 kHz with a cartridge POKEY.
+    /// Without one it is the TIA's mean rate, two samples per 228 TIA colour
+    /// clocks, with four oscillator periods per colour clock. MARIA has a
+    /// separate raster.
     #[must_use]
     pub fn audio_sample_rate(&self) -> u32 {
+        if self.pokey.is_some() {
+            return 48_000;
+        }
         ((self.region.master_hz() + 228) / 456) as u32
     }
 

@@ -103,14 +103,8 @@ No test here compares the machine with a recording from a real 7800.
 Every Emu198x chip shares one issue tracker, in the
 [emulator's repository](https://github.com/emu198x/emu198x/issues?q=is%3Aissue%20is%3Aopen%20label%3Achip%3Aatari-7800),
 where this repository's issues carry the `chip:atari-7800` label. This list
-was last checked against it on 10 December 2026. The first issue below was
-last edited on 27 October 2026, and I have not re-run its probe.
+was last checked against it on 10 December 2026.
 
-- **A cartridge's POKEY is silent in the host audio.** The POKEY on a
-  cartridge is instantiated, mapped and clocked, but the runtime never mixes
-  it into the audio packet it sends. POKEY-only guests are silent and mixed
-  guests sound like TIA alone. *Applies to the runtime and common crates.*
-  ([emu198x#193](https://github.com/emu198x/emu198x/issues/193))
 - **A zip file is loaded as the cartridge.** Given a `.zip` holding one
   cartridge, the 7800 treats the zip's own bytes as the cartridge, exits 0 and
   shows striped garbage. Other machines open the archive or refuse it.
@@ -119,6 +113,14 @@ last edited on 27 October 2026, and I have not re-run its probe.
 ## Uncertainties
 
 These are places where I don't know that the machine is right.
+
+- **How loud a cartridge's POKEY is.** Each board joins the cartridge's audio
+  pin to the TIA through resistors, and the mix follows them: the cartridge gets
+  73% on NTSC (6.8 k against 18 k, Atari drawing C025231-001 revision A, 1984)
+  and 50% on PAL (6.8 k each, Atari Japan drawing C070854 revision 2, 1986). I
+  found no source for how far the POKEY swings its pin, so the crate assumes the
+  same swing as the TIA. The small bass loss in the coupling capacitors is left
+  out.
 
 - **MARIA timing.** DMA timing has been compared with another implementation,
   not with a hardware-qualified timing ROM, and NMI timing has not been
