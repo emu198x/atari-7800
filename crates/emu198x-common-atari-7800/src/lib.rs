@@ -19,8 +19,8 @@
 //! - **TIA:** two-channel audio and controller fire inputs in 7800 mode.
 //! - **RAM:** 4 KB main at `$1800-$27FF` (mirrored to `$3FFF`), 192 B
 //!   zero-page (`$0040-$00FF`), 192 B stack (`$0140-$01FF`).
-//! - **Cart:** up to 128 KB; 16 KB / 32 KB / 48 KB flat or SuperGame
-//!   banking. See [`Cartridge`].
+//! - **Cart:** up to 128 KB; 16 KB / 32 KB / 48 KB flat, or SuperGame,
+//!   Absolute or Activision banking. See [`Cartridge`].
 //!
 //! # Memory map
 //!

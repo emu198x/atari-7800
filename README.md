@@ -34,10 +34,16 @@ described in their own repositories. This repository adds the wiring.
   separately from releasing and reclaiming the shared bus.
 - **TIA in 7800 mode:** audio and the controller fire buttons only. MARIA
   does all the video.
-- **Cartridges:** A78 images are configured from their header: flat ROM and
-  SuperGame banking with its RAM and ExROM options, and a POKEY on the
-  cartridge at `$0440`, `$0450`, `$0800` or `$4000`. Headerless dumps fall
-  back on size, for flat ROM and the original SuperGame mapper.
+- **Cartridges:** A78 images are configured from their header: flat ROM,
+  SuperGame banking with its RAM and ExROM options, the Absolute board (*F-18
+  Hornet*), the Activision board (*Double Dragon* and *Rampage*), and a POKEY
+  on the cartridge at `$0440`, `$0450`, `$0800` or `$4000`. Headerless dumps
+  fall back on size, for flat ROM and the original SuperGame mapper.
+- **Two orders of Activision image:** A78 files usually swap the two 8 KB
+  halves of each bank compared with the cartridge's own ROM chip. The crate
+  reads both. It looks for the signature the console's BIOS checks at
+  `$FFF8-$FFF9` to tell them apart, and assumes the usual file order if that
+  doesn't settle it.
 - **`emu198x-machine-atari-7800` and `-pal`:** one fixed board each. A board
   refuses a state saved from the other.
 - **`emu198x-runtime-atari-7800`:** the two profiles, input mapping for two
@@ -92,6 +98,7 @@ hardware source of their own, so most rows say what the test does.
 | Boot of a real cartridge | common | The test is `#[ignore]`d and needs a cartridge you supply; it checks that the frame shows several colours, as a sign the display list is walked |
 | Display list interrupts reach an executed handler and the pixels | common | The tests' own expectations |
 | Frozen state and output of the original engine (frames, audio samples, state) for both regions | runtime | Captures taken from the engine before this repository was split out, at commit `056bf9b7f`. This guards against change; it is not a comparison with hardware |
+| Absolute and Activision banking: every window through every bank, which writes switch, and a program that switches banks on both consoles, with save, restore and reset | common, runtime | The tests' own expectations, on synthetic images whose every 8 KB block holds its own number |
 | Host audio packet rate against native sample production | runtime | The test's own arithmetic |
 | Snapshot round trips and restore across regions | runtime, boards | The tests' own expectations |
 | TIA audio and fire-button reads | common | The code says it is ported from MAME's `a7800` |
@@ -122,6 +129,13 @@ These are places where I don't know that the machine is right.
   same swing as the TIA. The small bass loss in the coupling capacitors is left
   out.
 
+- **The Absolute and Activision boards.** I found no published hardware
+  document for either, and no game for them has been run here. The windows and
+  bank numbers are where every independent implementation I compared agrees.
+  They differ on which other writes switch banks. The crate takes only the
+  writes they share: 1 or 2 to `$8000` on the Absolute board, and any value to
+  `$FF80-$FF8F` on the Activision board. The Activision board may answer
+  anywhere from `$E000` up. Bank 0 at power-on is also an assumption.
 - **MARIA timing.** DMA timing has been compared with another implementation,
   not with a hardware-qualified timing ROM, and NMI timing has not been
   measured across production revisions. The machine inherits both, and
@@ -141,11 +155,12 @@ These are places where I don't know that the machine is right.
 
 ## Not modelled
 
-- **The Absolute and Activision cartridge mappers.** Only flat and SuperGame
-  banking exist.
-  ([emu198x#433](https://github.com/emu198x/emu198x/issues/433))
-  The code also refuses A78 bankset ROMs and dual-POKEY cartridges, and any
-  other mapper, with an error ("not yet supported", "Unsupported A78 mapper").
+- **Other cartridge boards.** A78 images that ask for these are refused, with
+  an error that names what is missing: Souper, bankset ROM, banked, mirrored
+  or HALT-banked RAM, SuperGame ROMs over 128 KB, EXRAM, RAM on an unbanked
+  cartridge, two POKEYs, and the version 4 header's ADPCM, COVOX and YM2151
+  audio. An older header's YM2151 bit is ignored, so that game runs without
+  the chip's sound.
 - **A second controller, keypad and console accessories.** Only the first
   controller is exposed.
   ([emu198x#434](https://github.com/emu198x/emu198x/issues/434))
