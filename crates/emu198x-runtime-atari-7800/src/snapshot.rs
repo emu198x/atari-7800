@@ -6,6 +6,7 @@
 //! (no clone), an owning envelope for decode.
 
 use crate::machine::Atari7800Machine as Atari7800;
+use emu198x_common_atari_7800::CartridgeAudioMixer;
 use emu198x_shell::{MachineCore, MachineError, MachineTime};
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +21,11 @@ use crate::runtime::Atari7800Runtime;
 /// Version 6 stores native oscillator time, MARIA clock/fetch stages and the
 /// pending CPU phase-2 bus transaction and POKEY partial audio/filter state.
 /// Version 7 preserves the physical POKEY keyboard scan stage.
-const SNAPSHOT_VERSION: u16 = 7;
+/// Version 8 adds the TIA half of a part-finished cartridge audio sample after
+/// the machine.
+const SNAPSHOT_VERSION: u16 = 8;
+/// Still loads: without the mixer's half sample, which is at most 21 us long.
+const WITHOUT_CARTRIDGE_AUDIO_VERSION: u16 = 7;
 
 /// Borrowing envelope used during encode — avoids cloning the live machine.
 #[derive(Serialize)]
@@ -29,6 +34,7 @@ struct Atari7800RuntimeSnapshotRefV2<'a> {
     time: u64,
     model_id: &'a str,
     machine: Option<&'a Atari7800>,
+    cartridge_audio: Option<&'a CartridgeAudioMixer>,
 }
 
 /// Owning envelope used during decode.
@@ -46,6 +52,7 @@ pub(crate) fn encode(runtime: &Atari7800Runtime) -> Result<Vec<u8>, MachineError
         time: runtime.time().get(),
         model_id: runtime.model().model_id(),
         machine: runtime.machine(),
+        cartridge_audio: runtime.machine().map(Atari7800::cartridge_audio),
     };
     postcard::to_allocvec(&snapshot).map_err(|reason| MachineError::InvalidSnapshot {
         reason: format!("encode failed: {reason}"),
@@ -58,16 +65,22 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
             reason: format!("decode failed: {reason}"),
         }
     })?;
-    if version != SNAPSHOT_VERSION {
+    if !matches!(version, SNAPSHOT_VERSION | WITHOUT_CARTRIDGE_AUDIO_VERSION) {
         return Err(MachineError::InvalidSnapshot {
             reason: format!("unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"),
         });
     }
-    let snapshot: Atari7800RuntimeSnapshotV2 =
-        postcard::from_bytes(bytes).map_err(|reason| MachineError::InvalidSnapshot {
-            reason: format!("decode failed: {reason}"),
-        })?;
-    debug_assert_eq!(snapshot.version, SNAPSHOT_VERSION);
+    let decode_failed = |reason: postcard::Error| MachineError::InvalidSnapshot {
+        reason: format!("decode failed: {reason}"),
+    };
+    let (snapshot, rest): (Atari7800RuntimeSnapshotV2, _) =
+        postcard::take_from_bytes(bytes).map_err(decode_failed)?;
+    debug_assert_eq!(snapshot.version, version);
+    let cartridge_audio: Option<CartridgeAudioMixer> = if version == SNAPSHOT_VERSION {
+        postcard::from_bytes(rest).map_err(decode_failed)?
+    } else {
+        None
+    };
     if snapshot.model_id != runtime.model().model_id() {
         return Err(MachineError::InvalidSnapshot {
             reason: format!(
@@ -77,11 +90,14 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
             ),
         });
     }
-    let machine = snapshot
+    let mut machine = snapshot
         .machine
         .map(|state| Atari7800::from_state(runtime.model(), state))
         .transpose()
         .map_err(|reason| MachineError::InvalidSnapshot { reason })?;
+    if let (Some(machine), Some(mixer)) = (&mut machine, cartridge_audio) {
+        machine.restore_cartridge_audio(mixer);
+    }
     runtime.set_time(MachineTime::new(snapshot.time));
     runtime.set_machine(machine);
     Ok(())
@@ -90,9 +106,10 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::{Atari7800RuntimeSnapshotRefV2, decode};
+    use crate::machine::Atari7800Machine as Atari7800;
     use crate::profiles::Model;
     use crate::runtime::Atari7800Runtime;
-    use emu198x_shell::MachineError;
+    use emu198x_shell::{MachineCore, MachineError};
 
     #[test]
     fn old_version_is_rejected_before_decoding_machine_fields() {
@@ -104,6 +121,23 @@ mod tests {
         );
     }
 
+    /// A version 7 save is a version 8 one without the mixer at the end.
+    #[test]
+    fn a_save_from_before_the_cartridge_mixer_still_loads() {
+        let rom =
+            include_bytes!("../../../test-data/synthetic-cartridges/atari-7800-logo.bin").to_vec();
+        let mut runtime = Atari7800Runtime::new(Model::A7800Ntsc, rom).expect("runtime");
+        runtime.machine_mut().expect("machine").run_frame();
+        let current = runtime.snapshot().expect("save");
+        let mixer = runtime.machine().map(Atari7800::cartridge_audio);
+        let tail = postcard::to_allocvec(&mixer).expect("mixer").len();
+        let mut old = current[..current.len() - tail].to_vec();
+        old[0] = 7;
+        let mut restored = Atari7800Runtime::blank(Model::A7800Ntsc);
+        restored.restore(&old).expect("version 7 loads");
+        assert_eq!(restored.snapshot().expect("save"), current);
+    }
+
     /// A future-version envelope is rejected before any state is touched.
     #[test]
     fn decode_rejects_unsupported_version() {
@@ -113,6 +147,7 @@ mod tests {
             time: 0,
             model_id: runtime.model().model_id(),
             machine: None,
+            cartridge_audio: None,
         })
         .expect("synthetic envelope should encode");
 
@@ -149,6 +184,7 @@ mod board_identity_tests {
                 time: 12345,
                 model_id: selected.model_id(),
                 machine: donor.machine(),
+                cartridge_audio: None,
             })
             .expect("envelope");
             assert!(receiver.restore(&forged).is_err());

@@ -72,6 +72,14 @@ impl Atari7800Machine {
         dispatch!(self,m=>m.take_pokey_audio_samples())
     }
     /// Delegate to the active board.
+    pub fn cartridge_audio(&self) -> &CartridgeAudioMixer {
+        dispatch!(self,m=>m.cartridge_audio())
+    }
+    /// Delegate to the active board.
+    pub fn restore_cartridge_audio(&mut self, mixer: CartridgeAudioMixer) {
+        dispatch!(self,m=>m.restore_cartridge_audio(mixer))
+    }
+    /// Delegate to the active board.
     pub fn audio_sample_rate(&self) -> u32 {
         dispatch!(self,m=>m.audio_sample_rate())
     }
