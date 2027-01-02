@@ -6,7 +6,7 @@
 //! (no clone), an owning envelope for decode.
 
 use crate::machine::Atari7800Machine as Atari7800;
-use emu198x_common_atari_7800::CartridgeAudioMixer;
+use emu198x_common_atari_7800::{CartridgeAudioMixer, ConsoleRom};
 use emu198x_shell::{MachineCore, MachineError, MachineTime};
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,10 @@ use crate::runtime::Atari7800Runtime;
 /// the machine.
 /// Version 9 stores a cartridge POKEY's paddle scan as one counter and its
 /// charge.
-const SNAPSHOT_VERSION: u16 = 9;
+/// Version 10 ends with the console's BIOS, if it has one, and its mapping.
+const SNAPSHOT_VERSION: u16 = 10;
+/// Still loads: no console had a BIOS.
+const WITHOUT_BIOS_VERSION: u16 = 9;
 /// Still loads: POKEY converts the eight paddle counters it used to save.
 const EIGHT_PADDLE_COUNTERS_VERSION: u16 = 8;
 /// Still loads, like version 8 and without the mixer's half sample, which is at most 21 us long.
@@ -39,6 +42,7 @@ struct Atari7800RuntimeSnapshotRefV2<'a> {
     model_id: &'a str,
     machine: Option<&'a Atari7800>,
     cartridge_audio: Option<&'a CartridgeAudioMixer>,
+    console_rom: Option<&'a ConsoleRom>,
 }
 
 /// Owning envelope used during decode.
@@ -57,6 +61,7 @@ pub(crate) fn encode(runtime: &Atari7800Runtime) -> Result<Vec<u8>, MachineError
         model_id: runtime.model().model_id(),
         machine: runtime.machine(),
         cartridge_audio: runtime.machine().map(Atari7800::cartridge_audio),
+        console_rom: runtime.machine().and_then(Atari7800::console_rom),
     };
     postcard::to_allocvec(&snapshot).map_err(|reason| MachineError::InvalidSnapshot {
         reason: format!("encode failed: {reason}"),
@@ -71,7 +76,10 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
     })?;
     if !matches!(
         version,
-        SNAPSHOT_VERSION | EIGHT_PADDLE_COUNTERS_VERSION | WITHOUT_CARTRIDGE_AUDIO_VERSION
+        SNAPSHOT_VERSION
+            | WITHOUT_BIOS_VERSION
+            | EIGHT_PADDLE_COUNTERS_VERSION
+            | WITHOUT_CARTRIDGE_AUDIO_VERSION
     ) {
         return Err(MachineError::InvalidSnapshot {
             reason: format!("unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"),
@@ -83,8 +91,13 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
     let (snapshot, rest): (Atari7800RuntimeSnapshotV2, _) =
         postcard::take_from_bytes(bytes).map_err(decode_failed)?;
     debug_assert_eq!(snapshot.version, version);
-    let cartridge_audio: Option<CartridgeAudioMixer> = if version != WITHOUT_CARTRIDGE_AUDIO_VERSION
-    {
+    let (cartridge_audio, rest): (Option<CartridgeAudioMixer>, _) =
+        if version != WITHOUT_CARTRIDGE_AUDIO_VERSION {
+            postcard::take_from_bytes(rest).map_err(decode_failed)?
+        } else {
+            (None, rest)
+        };
+    let console_rom: Option<ConsoleRom> = if version == SNAPSHOT_VERSION {
         postcard::from_bytes(rest).map_err(decode_failed)?
     } else {
         None
@@ -105,6 +118,13 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
         .map_err(|reason| MachineError::InvalidSnapshot { reason })?;
     if let (Some(machine), Some(mixer)) = (&mut machine, cartridge_audio) {
         machine.restore_cartridge_audio(mixer);
+    }
+    if console_rom.is_some() {
+        machine
+            .as_mut()
+            .ok_or_else(|| "a BIOS with no console".to_owned())
+            .and_then(|machine| machine.restore_console_rom(console_rom))
+            .map_err(|reason| MachineError::InvalidSnapshot { reason })?;
     }
     runtime.set_time(MachineTime::new(snapshot.time));
     runtime.set_machine(machine);
@@ -129,7 +149,8 @@ mod tests {
         );
     }
 
-    /// A version 7 save is a later one without the mixer at the end.
+    /// A version 7 save is a later one without the mixer and the one byte for
+    /// "no BIOS" at the end.
     #[test]
     fn a_save_from_before_the_cartridge_mixer_still_loads() {
         let rom =
@@ -138,12 +159,32 @@ mod tests {
         runtime.machine_mut().expect("machine").run_frame();
         let current = runtime.snapshot().expect("save");
         let mixer = runtime.machine().map(Atari7800::cartridge_audio);
-        let tail = postcard::to_allocvec(&mixer).expect("mixer").len();
+        let tail = postcard::to_allocvec(&mixer).expect("mixer").len() + 1;
         let mut old = current[..current.len() - tail].to_vec();
         old[0] = 7;
         let mut restored = Atari7800Runtime::blank(Model::A7800Ntsc);
         restored.restore(&old).expect("version 7 loads");
         assert_eq!(restored.snapshot().expect("save"), current);
+    }
+
+    /// Versions 8 and 9 lack only that last byte.
+    #[test]
+    fn a_save_from_before_the_bios_still_loads() {
+        let rom =
+            include_bytes!("../../../test-data/synthetic-cartridges/atari-7800-logo.bin").to_vec();
+        let mut runtime = Atari7800Runtime::new(Model::A7800Ntsc, rom).expect("runtime");
+        runtime.machine_mut().expect("machine").run_frame();
+        let current = runtime.snapshot().expect("save");
+        assert_eq!(current[0], 10);
+        assert_eq!(current.last(), Some(&0));
+        for version in [8, 9] {
+            let mut old = current[..current.len() - 1].to_vec();
+            old[0] = version;
+            let mut restored = Atari7800Runtime::blank(Model::A7800Ntsc);
+            restored.fit_bios(vec![0; 0x1000]).expect("BIOS");
+            restored.restore(&old).expect("older save loads");
+            assert_eq!(restored.snapshot().expect("save"), current);
+        }
     }
 
     /// A future-version envelope is rejected before any state is touched.
@@ -156,6 +197,7 @@ mod tests {
             model_id: runtime.model().model_id(),
             machine: None,
             cartridge_audio: None,
+            console_rom: None,
         })
         .expect("synthetic envelope should encode");
 
@@ -193,6 +235,7 @@ mod board_identity_tests {
                 model_id: selected.model_id(),
                 machine: donor.machine(),
                 cartridge_audio: None,
+                console_rom: None,
             })
             .expect("envelope");
             assert!(receiver.restore(&forged).is_err());

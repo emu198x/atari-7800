@@ -8,9 +8,16 @@ use emu198x_shell::{
     StopReason,
 };
 
-use crate::profiles::{Model, profile_for};
+use crate::profiles::{BIOS_FIRMWARE_ID, Model, profile_for};
 use crate::snapshot;
 use emu198x_shell::display::Display;
+
+fn invalid_bios(reason: String) -> MachineError {
+    MachineError::InvalidFirmware {
+        id: BIOS_FIRMWARE_ID.to_owned(),
+        reason,
+    }
+}
 
 pub struct Atari7800Runtime {
     profile: MachineProfile,
@@ -21,6 +28,8 @@ pub struct Atari7800Runtime {
     rgba_width: u32,
     rgba_height: u32,
     controller_cache: crate::input::ControllerCache,
+    /// Whether a region change leaves out the BIOS the host supplies.
+    skip_bios: bool,
 }
 
 impl Atari7800Runtime {
@@ -35,6 +44,17 @@ impl Atari7800Runtime {
             rgba_width: 0,
             rgba_height: 0,
             controller_cache: crate::input::ControllerCache::default(),
+            skip_bios: false,
+        }
+    }
+
+    /// Start with no cartridge, and leave out any BIOS the host finds when it
+    /// changes the region too. A save still brings the BIOS it was made with.
+    #[must_use]
+    pub fn blank_without_bios(model: Model) -> Self {
+        Self {
+            skip_bios: true,
+            ..Self::blank(model)
         }
     }
 
@@ -49,13 +69,42 @@ impl Atari7800Runtime {
         Ok(runtime)
     }
 
+    /// Put a cartridge in and switch the console on, through its BIOS if one
+    /// is fitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MachineError::InvalidMedia` if the cart fails to parse.
     pub fn insert_cartridge(&mut self, rom: Vec<u8>) -> Result<(), MachineError> {
-        let machine = Atari7800::new(rom, self.machine_region()).map_err(|reason| {
+        let mut machine = Atari7800::new(rom, self.machine_region()).map_err(|reason| {
             MachineError::InvalidMedia {
                 slot: "cartridge-1".to_owned(),
                 reason,
             }
         })?;
+        if let Some(bios) = self.machine.as_ref().and_then(Atari7800::console_rom) {
+            machine
+                .power_on_with_bios(bios.bytes().to_vec())
+                .map_err(invalid_bios)?;
+        }
+        self.set_machine(Some(machine));
+        Ok(())
+    }
+
+    /// Fit the console's own BIOS and switch it on. Any cartridge stays in;
+    /// with none, the BIOS starts with an empty slot.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MachineError::InvalidFirmware` if the BIOS is not 4 KB or
+    /// 16 KB.
+    pub fn fit_bios(&mut self, bios: Vec<u8>) -> Result<(), MachineError> {
+        let region = self.machine_region();
+        let mut machine = match &self.machine {
+            Some(machine) => machine.cold_boot(region),
+            None => Atari7800::new(Vec::new(), region).map_err(invalid_bios)?,
+        };
+        machine.power_on_with_bios(bios).map_err(invalid_bios)?;
         self.set_machine(Some(machine));
         Ok(())
     }
@@ -78,7 +127,23 @@ impl Atari7800Runtime {
     /// Whether a cartridge is installed, including one restored from a snapshot.
     #[must_use]
     pub fn cartridge_loaded(&self) -> bool {
-        self.machine.is_some()
+        self.machine.as_ref().is_some_and(Atari7800::has_cartridge)
+    }
+
+    /// The mode the console is locked in: `"7800"` or `"2600"`. With a BIOS
+    /// fitted it is `"unlocked"` until the BIOS or a 7800 game locks it.
+    ///
+    /// The BIOS chooses 2600 mode for a 2600 cartridge, one that fails its
+    /// signature check, and an empty slot. There is no 2600 picture here, so
+    /// the screen is then black.
+    #[must_use]
+    pub fn console_mode(&self) -> &'static str {
+        match self.machine.as_ref().and_then(Atari7800::console_rom) {
+            None => "7800",
+            Some(rom) if rom.in_2600_mode() => "2600",
+            Some(rom) if rom.locked() => "7800",
+            Some(_) => "unlocked",
+        }
     }
 
     /// Install a machine restored from a snapshot, re-deriving the host RGBA
@@ -138,31 +203,52 @@ impl emu198x_shell::FamilyRuntime for Atari7800Runtime {
     }
     fn rom_convention() -> emu198x_shell::RomConvention {
         emu198x_shell::RomConvention {
-            env_var: None,
-            dirs: &[],
+            env_var: Some("EMU198X_A7800_ROM_DIR"),
+            dirs: &["atari-7800"],
         }
     }
     fn firmware_sources(model: Model) -> Vec<emu198x_shell::FirmwareSource> {
         model.firmware_sources()
+    }
+    fn known_firmware(model: Model) -> &'static [emu198x_shell::KnownFirmware] {
+        crate::known_firmware::known_firmware(model)
     }
     fn from_firmware(
         model: Model,
         firmware: &emu198x_shell::FirmwareSet<'_>,
     ) -> Result<Self, MachineError> {
         firmware.validate_for_profile(&profile_for(model))?;
-        Ok(Self::blank(model))
+        let mut runtime = Self::blank(model);
+        if let Some(bios) = firmware.bytes(BIOS_FIRMWARE_ID) {
+            runtime.fit_bios(bios.to_vec())?;
+        }
+        Ok(runtime)
     }
     fn replacement(
         &self,
         model: Model,
         firmware: &emu198x_shell::FirmwareSet<'_>,
     ) -> Result<Self, MachineError> {
-        let mut replacement = Self::from_firmware(model, firmware)?;
-        replacement.set_machine(
-            self.machine
-                .as_ref()
-                .map(|machine| machine.cold_boot(replacement.machine_region())),
-        );
+        firmware.validate_for_profile(&profile_for(model))?;
+        let mut replacement = Self {
+            skip_bios: self.skip_bios,
+            ..Self::blank(model)
+        };
+        // The cartridge moves over. The BIOS is the new console's own.
+        if let Some(machine) = self
+            .machine
+            .as_ref()
+            .filter(|machine| machine.has_cartridge())
+        {
+            let mut machine = machine.cold_boot(replacement.machine_region());
+            machine.restore_console_rom(None).map_err(invalid_bios)?;
+            replacement.set_machine(Some(machine));
+        }
+        if !self.skip_bios
+            && let Some(bios) = firmware.bytes(BIOS_FIRMWARE_ID)
+        {
+            replacement.fit_bios(bios.to_vec())?;
+        }
         Ok(replacement)
     }
     fn native_frame_ticks(&self) -> u64 {
