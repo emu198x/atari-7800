@@ -32,8 +32,8 @@ described in their own repositories. This repository adds the wiring.
   clock, the TIA ticks every fourth period and the RIOT follows CPU phase 2.
   A raster line is 908 periods. WSYNC drives RDY, and the CPU samples HALT
   separately from releasing and reclaiming the shared bus.
-- **TIA in 7800 mode:** audio and the controller fire buttons only. MARIA
-  does all the video.
+- **TIA in 7800 mode:** audio, the controller buttons, the light gun's sensor
+  and the paddles. MARIA does all the video.
 - **Cartridges:** A78 images are configured from their header: flat ROM,
   SuperGame banking with its RAM and ExROM options and its nine-bank board
   (*Alien Brigade* and *Crossbow*), the Absolute board (*F-18
@@ -54,6 +54,21 @@ described in their own repositories. This repository adds the wiring.
 The two boards are the NTSC and PAL machines. The source makes no distinction
 between revisions of the 7800 or its chips, and I have not checked whether
 any revision behaves differently.
+
+## Light guns and paddles
+
+Both controller ports start with a ProLine controller. `set_port_device` puts
+an XG-1 light gun or a pair of paddles in one instead, and the choice outlasts
+resets, cartridges and region changes. Nothing else plugs one in, so a mouse or
+an analogue stick changes nothing until a host asks for it.
+
+- **Light gun:** the sensor watches each pixel as MARIA draws it and pulls the
+  port's button line low for 8.9 us, 7.8 us later. The trigger is on the
+  joystick's up line, which reads as held until the trigger is pulled. I have
+  shot targets with it in *Alien Brigade*, *Barnyard Blaster*, *Crossbow*,
+  *Meltdown* and *Sentinel*.
+- **Paddles:** the four lines charge as they do in Emu198x's 2600, in 7800
+  mode and in 2600 mode. With a joystick plugged in they never charge.
 
 ## Starting from the console's own BIOS
 
@@ -177,6 +192,16 @@ These are places where I don't know that the machine is right.
   writes they share: 1 or 2 to `$8000` on the Absolute board, and any value to
   `$FF80-$FF8F` on the Activision board. The Activision board may answer
   anywhere from `$E000` up. Bank 0 at power-on is also an assumption.
+- **How an XG-1 sees.** I found no measurement of one. Its trigger and sensor
+  lines are documented, but the delay, and how much of the screen it sees, come
+  from where Atari's own games put their shots. They disagree by up to 24
+  framebuffer pixels across and 25 lines down, so a shot can land a little off
+  the aim: about 14 lines high in the NTSC *Sentinel* prototype, and within 11
+  in the other games. The pulse length is a light pen's.
+  ([emu198x#438](https://github.com/emu198x/emu198x/issues/438))
+- **Input latches.** `INPT4` and `INPT5` always show the line as it is. The
+  TIA can hold a low reading when `VBLANK` bit 6 is set, and that isn't
+  modelled.
 - **MARIA timing.** DMA timing has been compared with another implementation,
   not with a hardware-qualified timing ROM, and NMI timing has not been
   measured across production revisions. The machine inherits both, and
@@ -211,8 +236,6 @@ These are places where I don't know that the machine is right.
   program in 2600 mode runs without line timing.
 - **The High Score Cartridge.**
   ([emu198x#437](https://github.com/emu198x/emu198x/issues/437))
-- **The XG-1 light gun and paddles.**
-  ([emu198x#438](https://github.com/emu198x/emu198x/issues/438))
 - **The 7800's Atari 2600 picture.** The BIOS can choose 2600 mode, but the
   screen is then black. Emu198x has a separate 2600 emulator.
   ([emu198x#2533](https://github.com/emu198x/emu198x/issues/2533))

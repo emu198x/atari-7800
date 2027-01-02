@@ -127,6 +127,30 @@ impl<B: Atari7800Board> Atari7800Core<B> {
     pub fn set_controller(&mut self, port: u8, held: Controller) {
         self.state.set_controller(port, held)
     }
+    /// Put `device` in port 1 or 2. See [`Atari7800State::set_port_device`].
+    pub fn set_port_device(&mut self, port: u8, device: PortDevice) {
+        self.state.set_port_device(port, device);
+    }
+    /// What is in `port`, or `None` if there is no such port.
+    pub fn port_device(&self, port: u8) -> Option<PortDevice> {
+        self.state.port_device(port)
+    }
+    /// Turn a paddle. See [`Atari7800State::set_paddle`].
+    pub fn set_paddle(&mut self, port: u8, second: bool, position: u8) {
+        self.state.set_paddle(port, second, position);
+    }
+    /// Aim a light gun. See [`Atari7800State::set_light_gun_aim`].
+    pub fn set_light_gun_aim(&mut self, port: u8, at: Option<(u16, u16)>) {
+        self.state.set_light_gun_aim(port, at);
+    }
+    /// Both controller ports, to save beside this board.
+    pub const fn controller_ports(&self) -> &ControllerPorts {
+        self.state.controller_ports()
+    }
+    /// Put back what [`Self::controller_ports`] returned.
+    pub fn restore_controller_ports(&mut self, ports: ControllerPorts) {
+        self.state.restore_controller_ports(ports);
+    }
     /// Delegate to the unchanged hardware state.
     pub fn set_console(&mut self, reset: bool, select: bool, pause: bool) {
         self.state.set_console(reset, select, pause)
