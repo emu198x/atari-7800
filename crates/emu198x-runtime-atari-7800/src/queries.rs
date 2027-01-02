@@ -8,6 +8,8 @@ use crate::runtime::Atari7800Runtime;
 
 pub(crate) const A7800_QUERY_PATHS: &[&str] = &[
     "cartridge.loaded",
+    "console.bios",
+    "console.mode",
     "cpu.pc",
     "machine.frame_count",
     "machine.region",
@@ -35,6 +37,14 @@ impl SessionQueryProvider<Atari7800Runtime> for Atari7800SessionQueryProvider {
     ) -> Result<Option<QueryResult>, QueryError> {
         let value = match path {
             "cartridge.loaded" => json!(machine.cartridge_loaded()),
+            "console.bios" => {
+                json!(
+                    machine
+                        .machine()
+                        .is_some_and(|machine| machine.console_rom().is_some())
+                )
+            }
+            "console.mode" => json!(machine.console_mode()),
             "machine.region" => json!(format!("{:?}", machine.model().region())),
             "machine.frame_count" => {
                 json!(machine.machine().map_or(0, Atari7800::frame_count))

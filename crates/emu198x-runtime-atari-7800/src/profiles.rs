@@ -1,9 +1,12 @@
 //! Atari 7800 family profile catalogue.
 
 use emu198x_shell::{
-    CapabilitySet, ClockDesc, ClockRate, Family, MachineId, MachineProfile, MediaKind, MediaSlot,
-    ProfileId, Region, WritebackPolicy, known_capability,
+    CapabilitySet, ClockDesc, ClockRate, Family, FirmwareRequirement, MachineId, MachineProfile,
+    MediaKind, MediaSlot, ProfileId, Region, WritebackPolicy, known_capability,
 };
+
+/// Firmware id of the console's optional BIOS. Each region has its own.
+pub const BIOS_FIRMWARE_ID: &str = "atari-7800-bios";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Model {
@@ -40,9 +43,16 @@ impl Model {
     pub const fn frame_ticks(self) -> u64 {
         self.machine_region().frame_ticks()
     }
+    /// The BIOS, which the console can start without.
     #[must_use]
     pub fn firmware_sources(self) -> Vec<emu198x_shell::FirmwareSource> {
-        Vec::new()
+        use emu198x_shell::FirmwareSource;
+        vec![match self {
+            Self::A7800Ntsc => FirmwareSource::optional(BIOS_FIRMWARE_ID, &["7800.u7"])
+                .with_env_var("EMU198X_A7800_BIOS"),
+            Self::A7800Pal => FirmwareSource::optional(BIOS_FIRMWARE_ID, &["c300558-001b.u7"])
+                .with_env_var("EMU198X_A7800_PAL_BIOS"),
+        }]
     }
 
     #[must_use]
@@ -86,9 +96,16 @@ pub fn profile_for(model: Model) -> MachineProfile {
         family: Family::Other,
         region: model.region(),
         release_year: 1986,
-        summary: "Atari 7800 — 6502C + MARIA video + TIA audio + 4 KB RAM, cartridge required, BIOS-less in v1.".into(),
+        summary: "Atari 7800 — 6502C + MARIA video + TIA audio + 4 KB RAM, cartridge required. Starts through its own BIOS if one is supplied.".into(),
         clock: ClockDesc::new("master-clock", ClockRate::from_hz(model.machine_region().master_hz())),
-        firmware: vec![],
+        firmware: vec![FirmwareRequirement::new(
+            BIOS_FIRMWARE_ID,
+            match model {
+                Model::A7800Ntsc => "Atari 7800 BIOS (NTSC, 4 KB)",
+                Model::A7800Pal => "Atari 7800 BIOS (PAL, 16 KB)",
+            },
+            true,
+        )],
         media_slots: vec![MediaSlot::new(
             "cartridge-1",
             "Cartridge Slot",

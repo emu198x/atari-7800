@@ -39,6 +39,24 @@ impl Atari7800Machine {
             }
         }
     }
+    /// Fit the console's own BIOS and switch the machine on.
+    pub(crate) fn power_on_with_bios(&mut self, bios: Vec<u8>) -> Result<(), String> {
+        dispatch!(self,m=>m.power_on_with_bios(bios))
+    }
+    pub(crate) fn restore_console_rom(
+        &mut self,
+        console_rom: Option<ConsoleRom>,
+    ) -> Result<(), String> {
+        dispatch!(self,m=>m.restore_console_rom(console_rom))
+    }
+    /// The console's BIOS and its mapping, if one is fitted.
+    pub fn console_rom(&self) -> Option<&ConsoleRom> {
+        dispatch!(self,m=>m.console_rom())
+    }
+    /// Whether anything is in the cartridge slot.
+    pub fn has_cartridge(&self) -> bool {
+        dispatch!(self,m=>m.has_cartridge())
+    }
     /// Immutable physical board identity.
     pub fn board_id(&self) -> &'static str {
         dispatch!(self,m=>m.board_id())
