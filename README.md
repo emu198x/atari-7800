@@ -25,8 +25,8 @@ crates: [MARIA](https://github.com/emu198x/atari-maria),
 described in their own repositories. This repository adds the wiring.
 
 - **`emu198x-common-atari-7800`:** the memory map (4 KB of RAM at
-  `$1800-$27FF` with its mirror, zero page and stack RAM, TIA, MARIA and RIOT
-  registers, cartridge from `$4000`), the clock, the cartridge and the
+  `$1800-$27FF` with its shadows in zero page, the stack and up to `$3FFF`,
+  TIA, MARIA and RIOT registers, cartridge from `$4000`), the clock, the cartridge and the
   controller inputs. The native oscillator (14.32 MHz NTSC, 14.19 MHz PAL)
   drives the loop. MARIA advances every period and gives the CPU its variable
   clock, the TIA ticks every fourth period and the RIOT follows CPU phase 2.
