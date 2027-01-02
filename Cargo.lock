@@ -199,9 +199,9 @@ dependencies = [
 
 [[package]]
 name = "emu198x-atari-pokey"
-version = "0.1.2"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fdce2b9582656b653be7b8d61736ad4403a335eaa4f53d6679756eaefb92fdf"
+checksum = "b3860577bb9c97c51212eef02d0c399c49b995cf4ced7450b5c24ba9f6473f3e"
 dependencies = [
  "serde",
  "serde-big-array",

@@ -94,15 +94,14 @@ fn assert_audio_matches(
     Ok(())
 }
 /// Set aside what version 8 added, so that the rest can be compared with the
-/// version 6 recording.
-fn without_cartridge_audio(r: &Atari7800Runtime) -> Result<Vec<u8>, Box<dyn Error>> {
+/// version 6 recording. Returns the rest and the part-finished sample.
+fn without_cartridge_audio(r: &Atari7800Runtime) -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>> {
     let mut state = r.snapshot()?;
     let mixer = postcard::to_allocvec(&r.machine().map(|m| m.cartridge_audio()))?;
     assert!(state.ends_with(&mixer));
     state.truncate(state.len() - mixer.len());
-    assert_eq!(state[0], 8);
-    state[0] = 7;
-    Ok(state)
+    assert_eq!(state[0], 9);
+    Ok((state, mixer))
 }
 fn continued(r: &mut Atari7800Runtime) -> Result<Output, Box<dyn Error>> {
     let pokey = pokey_alone(r)?;
@@ -147,7 +146,7 @@ fn continued(r: &mut Atari7800Runtime) -> Result<Output, Box<dyn Error>> {
         &pokey.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
     )?);
     Ok((
-        without_cartridge_audio(r)?,
+        without_cartridge_audio(r)?.0,
         postcard::to_allocvec(&frames.0)?,
         audio.bytes,
     ))
@@ -214,56 +213,63 @@ fn all(root: &Path, capture: bool) -> Result<(), Box<dyn Error>> {
     assert_eq!(Model::ALL.len(), 2);
     for model in Model::ALL {
         let id = model.variant_id();
+        let file = |suffix: &str| root.join(format!("{id}.{suffix}"));
         let mut r = prepared(model);
         let initial = r.snapshot()?;
+        let (state, mixer) = without_cartridge_audio(&r)?;
         let (after, frames, audio) = continued(&mut r)?;
-        for (suffix, value) in ["state", "after.state", "frames", "audio"]
-            .into_iter()
-            .zip([
-                without_cartridge_audio(&prepared(model))?,
-                after,
-                frames,
-                audio,
-            ])
-        {
-            let file = root.join(format!("{id}.{suffix}"));
-            if capture {
-                std::fs::write(file, value)?;
-            } else {
-                let expected = std::fs::read(file)?;
-                if suffix.ends_with("state") {
-                    assert!(
-                        legacy_envelope::matches_without_unattached_scanner(
-                            &value, &expected, 6, 7
-                        ),
-                        "original {id}.{suffix}"
-                    );
-                } else if suffix == "audio" {
-                    assert_audio_matches(model, &value, &expected)?;
-                } else {
-                    assert!(value == expected, "original {id}.{suffix}");
-                }
-            }
-        }
         let mut restored = Atari7800Runtime::blank(model);
         restored.restore(&initial)?;
         assert_eq!(restored.snapshot()?, initial);
-        let (after, frames, audio) = continued(&mut restored)?;
-        for (suffix, value) in ["after.state", "frames", "audio"]
-            .into_iter()
-            .zip([after, frames, audio])
-        {
-            let expected = std::fs::read(root.join(format!("{id}.{suffix}")))?;
-            if suffix.ends_with("state") {
-                assert!(
-                    legacy_envelope::matches_without_unattached_scanner(&value, &expected, 6, 7),
-                    "restored {id}.{suffix}"
-                );
-            } else if suffix == "audio" {
-                assert_audio_matches(model, &value, &expected)?;
-            } else {
-                assert!(value == expected, "restored {id}.{suffix}");
-            }
+        assert!(
+            continued(&mut restored)? == (after.clone(), frames.clone(), audio.clone()),
+            "restored {id}"
+        );
+        if capture {
+            std::fs::write(file("state"), state)?;
+            std::fs::write(file("after.state"), after)?;
+            std::fs::write(file("frames"), frames)?;
+            std::fs::write(file("audio"), audio)?;
+            continue;
+        }
+
+        // A machine built today differs from the recorded one only in its
+        // POKEY's noise and idle paddle inputs.
+        let recorded = std::fs::read(file("state"))?;
+        let save = legacy::with_unattached_scanner(&recorded, &state, 7);
+        let (mut now, then) = (legacy::split(&state), legacy::split(&save));
+        assert!(
+            legacy::same_but_for_noise(&now, &then),
+            "original {id}.state"
+        );
+        legacy::assert_other_changes_are_refused(&mut now, &then);
+        assert!(!now.old_noise && then.old_noise);
+        assert_eq!(now.pots.targets, [228; 8]);
+        assert_eq!(then.pots.targets, [0; 8]);
+        let recorded_frames = std::fs::read(file("frames"))?;
+        assert!(frames == recorded_frames, "original {id}.frames");
+
+        // The recorded machine, as versions 7 and 8 saved it, carries its noise
+        // tables along, so it must still give the recorded sound.
+        let mut version_8 = [&save[..], &mixer].concat();
+        version_8[0] = 8;
+        for save in [save, version_8] {
+            let version = save[0];
+            let mut old = Atari7800Runtime::blank(model);
+            old.restore(&save)?;
+            let (after, frames, audio) = continued(&mut old)?;
+            assert!(frames == recorded_frames, "version {version} {id}.frames");
+            assert_audio_matches(model, &audio, &std::fs::read(file("audio"))?)?;
+            let recorded = std::fs::read(file("after.state"))?;
+            let recorded = legacy::with_unattached_scanner(&recorded, &after, 7);
+            let (now, then) = (legacy::split(&after), legacy::split(&recorded));
+            assert!(
+                now.rest[1..] == then.rest[1..],
+                "version {version} {id}.after.state"
+            );
+            assert_eq!(now.pots.targets, [228; 8]);
+            assert_eq!(now.pots.latches, then.pots.latches);
+            assert_eq!(now.pots.scanning, then.pots.scanning);
         }
     }
     Ok(())
@@ -287,4 +293,4 @@ fn capture_original_board_states() {
 }
 
 #[path = "../../../test-data/atari-pokey/legacy-envelope-comparison.rs"]
-mod legacy_envelope;
+mod legacy;
