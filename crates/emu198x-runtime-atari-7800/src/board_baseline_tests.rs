@@ -93,11 +93,14 @@ fn assert_audio_matches(
     }
     Ok(())
 }
-/// Set aside what versions 8 and 10 added, so that the rest can be compared with the
-/// version 6 recording. Returns the rest and the part-finished sample.
+/// Set aside what versions 8, 10 and 11 added, so that the rest can be compared with
+/// the version 6 recording. Returns the rest and the part-finished sample.
 fn without_cartridge_audio(r: &Atari7800Runtime) -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>> {
     let mut state = r.snapshot()?;
-    assert_eq!(state[0], 10);
+    assert_eq!(state[0], 11);
+    let ports = postcard::to_allocvec(&r.machine().map(|m| m.controller_ports()))?;
+    assert!(state.ends_with(&ports));
+    state.truncate(state.len() - ports.len());
     assert_eq!(state.pop(), Some(0), "no BIOS");
     state[0] = 9;
     let mixer = postcard::to_allocvec(&r.machine().map(|m| m.cartridge_audio()))?;
