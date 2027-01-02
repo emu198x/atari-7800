@@ -10,10 +10,33 @@
 //! (keyboard-as-pad convenience) has no port and is player 1. The console
 //! switches are on neither controller and answer to either port. The two
 //! buttons are `fire`/`fire1` and `fire2`.
+//!
+//! A host puts other devices in the ports with
+//! `Atari7800Runtime::set_port_device`:
+//!
+//! - **A light gun** follows [`InputEvent::Aim`] across the picture, and its
+//!   trigger is `fire`.
+//! - **Paddles** arrive as [`InputEvent::Axis`], `x` for the first of the pair
+//!   and `y` for the second. Full positive is the clockwise end, which moves a
+//!   paddle right. An [`InputEvent::Aim`] turns the port's first paddle from
+//!   left to right across the picture, so that a mouse can stand in for one,
+//!   and aiming off the picture leaves it where it was.
+//!   `Atari7800Runtime::set_aim_paddle` gives the mouse the second paddle
+//!   instead. The first paddle's button is `right` and the second's `left`,
+//!   the joystick lines they share.
 
 use crate::machine::Atari7800Machine as Atari7800;
-use emu198x_common_atari_7800::Controller;
-use emu198x_shell::InputEvent;
+use emu198x_common_atari_7800::{Controller, PortDevice};
+use emu198x_shell::{InputEvent, aim_to_pixels};
+
+/// The pot position at the anticlockwise end of a host axis, where 255 is the
+/// end of the knob's own travel. The clockwise end is 0.
+///
+/// This is what the 2600 runtime uses. A pot takes far longer than a frame to
+/// charge at its anticlockwise end, and games stop looking after about one
+/// picture, so the rest of the travel would do nothing. `set_paddle` on the
+/// machine still turns the whole knob.
+const PADDLE_TRAVEL: i32 = 92;
 
 /// Host-side mirror of both controllers and the console switches.
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,6 +46,8 @@ pub(crate) struct ControllerCache {
     reset: bool,
     select: bool,
     pause: bool,
+    /// Whether aiming turns each port's second paddle instead of its first.
+    pub(crate) aim_second: [bool; 2],
 }
 
 /// The part of the machine an event changed.
@@ -46,11 +71,7 @@ impl ControllerCache {
     /// Records `name`'s new state. Returns what it changed, or `None` when the
     /// 7800 has no such port or control.
     fn set_control(&mut self, port: u8, name: &str, pressed: bool) -> Option<Changed> {
-        let port = match port {
-            0 | 1 => 1,
-            2 => 2,
-            _ => return None,
-        };
+        let port = socket(port)?;
         let held = &mut self.controllers[usize::from(port - 1)];
         let (control, changed) = match name {
             "up" | "arrowup" => (&mut held.up, Changed::Controller(port)),
@@ -71,6 +92,43 @@ impl ControllerCache {
     }
 }
 
+/// The controller port a host port names, if the 7800 has it.
+const fn socket(port: u8) -> Option<u8> {
+    match port {
+        0 | 1 => Some(1),
+        2 => Some(2),
+        _ => None,
+    }
+}
+
+/// Which paddle of a pair an axis turns: whether it is the second.
+fn is_second_paddle(name: &str) -> Option<bool> {
+    match name.to_ascii_lowercase().as_str() {
+        "x" | "horizontal" | "pot0" | "paddle0" => Some(false),
+        "y" | "vertical" | "pot1" | "paddle1" => Some(true),
+        _ => None,
+    }
+}
+
+/// Scale a whole host axis onto the pot positions games read.
+fn pot_position(value: i16) -> u8 {
+    let anticlockwise = i32::from(i16::MAX) - i32::from(value); // 0..=65535
+    u8::try_from((anticlockwise * PADDLE_TRAVEL + 32767) / 65535).unwrap_or(u8::MAX)
+}
+
+fn apply_aim(machine: &mut Atari7800, second: bool, port: u8, at: Option<(i16, i16)>) {
+    match (machine.port_device(port), at) {
+        (Some(PortDevice::LightGun), _) => {
+            let (width, height) = (machine.framebuffer_width(), machine.framebuffer_height());
+            machine.set_light_gun_aim(port, at.map(|at| aim_to_pixels(at, width, height)));
+        }
+        (Some(PortDevice::Paddles), Some((x, _))) => {
+            machine.set_paddle(port, second, pot_position(x));
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn apply_input_event(
     machine: &mut Atari7800,
     cache: &mut ControllerCache,
@@ -83,6 +141,19 @@ pub(crate) fn apply_input_event(
             pressed,
         } => (*port, name.to_ascii_lowercase(), *pressed),
         InputEvent::Key { name, pressed } => (1, name.to_ascii_lowercase(), *pressed),
+        InputEvent::Axis { port, name, value } => {
+            if let (Some(port), Some(second)) = (socket(*port), is_second_paddle(name)) {
+                machine.set_paddle(port, second, pot_position(*value));
+            }
+            return;
+        }
+        InputEvent::Aim { port, at } => {
+            if let Some(port) = socket(*port) {
+                let second = cache.aim_second[usize::from(port - 1)];
+                apply_aim(machine, second, port, *at);
+            }
+            return;
+        }
         _ => return,
     };
     if let Some(changed) = cache.set_control(port, &name, pressed) {

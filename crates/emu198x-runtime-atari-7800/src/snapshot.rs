@@ -6,7 +6,7 @@
 //! (no clone), an owning envelope for decode.
 
 use crate::machine::Atari7800Machine as Atari7800;
-use emu198x_common_atari_7800::{CartridgeAudioMixer, ConsoleRom};
+use emu198x_common_atari_7800::{CartridgeAudioMixer, ConsoleRom, ControllerPorts};
 use emu198x_shell::{MachineCore, MachineError, MachineTime};
 use serde::{Deserialize, Serialize};
 
@@ -25,8 +25,11 @@ use crate::runtime::Atari7800Runtime;
 /// the machine.
 /// Version 9 stores a cartridge POKEY's paddle scan as one counter and its
 /// charge.
-/// Version 10 ends with the console's BIOS, if it has one, and its mapping.
-const SNAPSHOT_VERSION: u16 = 10;
+/// Version 10 adds the console's BIOS, if it has one, and its mapping.
+/// Version 11 ends with what is in the controller ports.
+const SNAPSHOT_VERSION: u16 = 11;
+/// Still loads: every console had a ProLine controller in both ports.
+const WITHOUT_PORT_DEVICES_VERSION: u16 = 10;
 /// Still loads: no console had a BIOS.
 const WITHOUT_BIOS_VERSION: u16 = 9;
 /// Still loads: POKEY converts the eight paddle counters it used to save.
@@ -43,6 +46,7 @@ struct Atari7800RuntimeSnapshotRefV2<'a> {
     machine: Option<&'a Atari7800>,
     cartridge_audio: Option<&'a CartridgeAudioMixer>,
     console_rom: Option<&'a ConsoleRom>,
+    controller_ports: Option<&'a ControllerPorts>,
 }
 
 /// Owning envelope used during decode.
@@ -62,6 +66,7 @@ pub(crate) fn encode(runtime: &Atari7800Runtime) -> Result<Vec<u8>, MachineError
         machine: runtime.machine(),
         cartridge_audio: runtime.machine().map(Atari7800::cartridge_audio),
         console_rom: runtime.machine().and_then(Atari7800::console_rom),
+        controller_ports: runtime.machine().map(Atari7800::controller_ports),
     };
     postcard::to_allocvec(&snapshot).map_err(|reason| MachineError::InvalidSnapshot {
         reason: format!("encode failed: {reason}"),
@@ -77,6 +82,7 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
     if !matches!(
         version,
         SNAPSHOT_VERSION
+            | WITHOUT_PORT_DEVICES_VERSION
             | WITHOUT_BIOS_VERSION
             | EIGHT_PADDLE_COUNTERS_VERSION
             | WITHOUT_CARTRIDGE_AUDIO_VERSION
@@ -97,7 +103,12 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
         } else {
             (None, rest)
         };
-    let console_rom: Option<ConsoleRom> = if version == SNAPSHOT_VERSION {
+    let (console_rom, rest): (Option<ConsoleRom>, _) = if version > WITHOUT_BIOS_VERSION {
+        postcard::take_from_bytes(rest).map_err(decode_failed)?
+    } else {
+        (None, rest)
+    };
+    let controller_ports: Option<ControllerPorts> = if version == SNAPSHOT_VERSION {
         postcard::from_bytes(rest).map_err(decode_failed)?
     } else {
         None
@@ -119,6 +130,9 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
     if let (Some(machine), Some(mixer)) = (&mut machine, cartridge_audio) {
         machine.restore_cartridge_audio(mixer);
     }
+    if let (Some(machine), Some(ports)) = (&mut machine, controller_ports) {
+        machine.restore_controller_ports(ports);
+    }
     if console_rom.is_some() {
         machine
             .as_mut()
@@ -137,6 +151,7 @@ mod tests {
     use crate::machine::Atari7800Machine as Atari7800;
     use crate::profiles::Model;
     use crate::runtime::Atari7800Runtime;
+    use emu198x_common_atari_7800::PortDevice;
     use emu198x_shell::{MachineCore, MachineError};
 
     #[test]
@@ -149,17 +164,31 @@ mod tests {
         );
     }
 
-    /// A version 7 save is a later one without the mixer and the one byte for
-    /// "no BIOS" at the end.
-    #[test]
-    fn a_save_from_before_the_cartridge_mixer_still_loads() {
+    fn running() -> Atari7800Runtime {
         let rom =
             include_bytes!("../../../test-data/synthetic-cartridges/atari-7800-logo.bin").to_vec();
         let mut runtime = Atari7800Runtime::new(Model::A7800Ntsc, rom).expect("runtime");
         runtime.machine_mut().expect("machine").run_frame();
+        runtime
+    }
+
+    /// The bytes that versions 10 and 11 add to the end of a save.
+    fn endings(runtime: &Atari7800Runtime) -> (usize, usize) {
+        let ports = runtime.machine().map(Atari7800::controller_ports);
+        let ports = postcard::to_allocvec(&ports).expect("ports").len();
+        // One byte for "no BIOS".
+        (1, ports)
+    }
+
+    /// A version 7 save is a later one without the mixer, the BIOS and the
+    /// controller ports at the end.
+    #[test]
+    fn a_save_from_before_the_cartridge_mixer_still_loads() {
+        let runtime = running();
         let current = runtime.snapshot().expect("save");
         let mixer = runtime.machine().map(Atari7800::cartridge_audio);
-        let tail = postcard::to_allocvec(&mixer).expect("mixer").len() + 1;
+        let (bios, ports) = endings(&runtime);
+        let tail = postcard::to_allocvec(&mixer).expect("mixer").len() + bios + ports;
         let mut old = current[..current.len() - tail].to_vec();
         old[0] = 7;
         let mut restored = Atari7800Runtime::blank(Model::A7800Ntsc);
@@ -167,21 +196,18 @@ mod tests {
         assert_eq!(restored.snapshot().expect("save"), current);
     }
 
-    /// Versions 8 and 9 lack only that last byte.
     #[test]
-    fn a_save_from_before_the_bios_still_loads() {
-        let rom =
-            include_bytes!("../../../test-data/synthetic-cartridges/atari-7800-logo.bin").to_vec();
-        let mut runtime = Atari7800Runtime::new(Model::A7800Ntsc, rom).expect("runtime");
-        runtime.machine_mut().expect("machine").run_frame();
+    fn a_save_from_before_the_bios_or_the_port_devices_still_loads() {
+        let runtime = running();
         let current = runtime.snapshot().expect("save");
-        assert_eq!(current[0], 10);
-        assert_eq!(current.last(), Some(&0));
-        for version in [8, 9] {
-            let mut old = current[..current.len() - 1].to_vec();
+        assert_eq!(current[0], 11);
+        let (bios, ports) = endings(&runtime);
+        for (version, missing) in [(8, bios + ports), (9, bios + ports), (10, ports)] {
+            let mut old = current[..current.len() - missing].to_vec();
             old[0] = version;
             let mut restored = Atari7800Runtime::blank(Model::A7800Ntsc);
             restored.fit_bios(vec![0; 0x1000]).expect("BIOS");
+            restored.set_port_device(1, PortDevice::LightGun);
             restored.restore(&old).expect("older save loads");
             assert_eq!(restored.snapshot().expect("save"), current);
         }
@@ -198,6 +224,7 @@ mod tests {
             machine: None,
             cartridge_audio: None,
             console_rom: None,
+            controller_ports: None,
         })
         .expect("synthetic envelope should encode");
 
@@ -236,6 +263,7 @@ mod board_identity_tests {
                 machine: donor.machine(),
                 cartridge_audio: None,
                 console_rom: None,
+                controller_ports: None,
             })
             .expect("envelope");
             assert!(receiver.restore(&forged).is_err());

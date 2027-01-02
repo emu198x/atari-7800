@@ -1,7 +1,7 @@
 //! Runtime wrapper for the Atari 7800.
 
 use crate::machine::Atari7800Machine as Atari7800;
-use emu198x_common_atari_7800::Atari7800Region;
+use emu198x_common_atari_7800::{Atari7800Region, PortDevice};
 use emu198x_shell::{
     AudioPacket, CapabilitySet, ControlCommand, FramePacket, HostIo, MachineCore, MachineError,
     MachineProfile, MachineTime, MediaKind, MediaSet, PixelFormat, ResetKind, RunResult,
@@ -30,6 +30,8 @@ pub struct Atari7800Runtime {
     controller_cache: crate::input::ControllerCache,
     /// Whether a region change leaves out the BIOS the host supplies.
     skip_bios: bool,
+    /// What is in each controller port whenever a console is switched on.
+    port_devices: [PortDevice; 2],
 }
 
 impl Atari7800Runtime {
@@ -45,6 +47,7 @@ impl Atari7800Runtime {
             rgba_height: 0,
             controller_cache: crate::input::ControllerCache::default(),
             skip_bios: false,
+            port_devices: [PortDevice::Controller; 2],
         }
     }
 
@@ -56,6 +59,43 @@ impl Atari7800Runtime {
             skip_bios: true,
             ..Self::blank(model)
         }
+    }
+
+    /// Put `device` in `port` (1, the left socket, or 2). Both start with a
+    /// ProLine controller. Any other port is ignored.
+    ///
+    /// The choice outlasts a reset and a change of cartridge or region. A
+    /// loaded save keeps the ports as they were when it was made.
+    pub fn set_port_device(&mut self, port: u8, device: PortDevice) {
+        if !matches!(port, 1 | 2) {
+            return;
+        }
+        self.port_devices[usize::from(port - 1)] = device;
+        if let Some(machine) = &mut self.machine {
+            machine.set_port_device(port, device);
+        }
+    }
+
+    /// Choose which paddle of `port` (1, the left socket, or 2) an
+    /// [`Aim`](emu198x_shell::InputEvent::Aim) event turns: the first, which it
+    /// is until a host says otherwise, or the second.
+    pub fn set_aim_paddle(&mut self, port: u8, second: bool) {
+        if matches!(port, 1 | 2) {
+            self.controller_cache.aim_second[usize::from(port - 1)] = second;
+        }
+    }
+
+    /// Install a console that has just been switched on, with the chosen
+    /// devices in its ports.
+    fn start_machine(&mut self, mut machine: Option<Atari7800>) {
+        if let Some(machine) = &mut machine {
+            for (port, device) in [1, 2].into_iter().zip(self.port_devices) {
+                if machine.port_device(port) != Some(device) {
+                    machine.set_port_device(port, device);
+                }
+            }
+        }
+        self.set_machine(machine);
     }
 
     /// Build from cart ROM.
@@ -87,7 +127,7 @@ impl Atari7800Runtime {
                 .power_on_with_bios(bios.bytes().to_vec())
                 .map_err(invalid_bios)?;
         }
-        self.set_machine(Some(machine));
+        self.start_machine(Some(machine));
         Ok(())
     }
 
@@ -105,7 +145,7 @@ impl Atari7800Runtime {
             None => Atari7800::new(Vec::new(), region).map_err(invalid_bios)?,
         };
         machine.power_on_with_bios(bios).map_err(invalid_bios)?;
-        self.set_machine(Some(machine));
+        self.start_machine(Some(machine));
         Ok(())
     }
 
@@ -171,7 +211,7 @@ impl Atari7800Runtime {
             .machine
             .as_ref()
             .map(|machine| machine.cold_boot(self.machine_region()));
-        self.set_machine(machine);
+        self.start_machine(machine);
     }
 
     fn update_rgba_framebuffer(&mut self) {
@@ -232,8 +272,10 @@ impl emu198x_shell::FamilyRuntime for Atari7800Runtime {
         firmware.validate_for_profile(&profile_for(model))?;
         let mut replacement = Self {
             skip_bios: self.skip_bios,
+            port_devices: self.port_devices,
             ..Self::blank(model)
         };
+        replacement.controller_cache.aim_second = self.controller_cache.aim_second;
         // The cartridge moves over. The BIOS is the new console's own.
         if let Some(machine) = self
             .machine
@@ -242,7 +284,7 @@ impl emu198x_shell::FamilyRuntime for Atari7800Runtime {
         {
             let mut machine = machine.cold_boot(replacement.machine_region());
             machine.restore_console_rom(None).map_err(invalid_bios)?;
-            replacement.set_machine(Some(machine));
+            replacement.start_machine(Some(machine));
         }
         if !self.skip_bios
             && let Some(bios) = firmware.bytes(BIOS_FIRMWARE_ID)
