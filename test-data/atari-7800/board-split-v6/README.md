@@ -27,6 +27,15 @@ the runtime did not mix them into its host packets then. It does now, so the
 test checks the POKEY samples bit for bit, then takes them out of the mix and
 checks that the recorded TIA level is left. The audio files are unchanged.
 
+POKEY 0.1.4 corrected the two short noise tables and 0.1.5 stores the paddle
+scan differently, so a machine built today no longer equals these files byte
+for byte. The replay makes two comparisons. A new machine must match the
+recorded one everywhere but the noise, the sound that follows from it and the
+paddle inputs, and must draw the recorded frames. The recorded machine, in the
+forms versions 7 and 8 saved it, must load and continue to the recorded
+frames, sound and final state. A save carries its noise tables, which is why
+the sound still matches. The files are unchanged.
+
 - `atari-7800-ntsc.after.state`: SHA-256 `6a16c023067d1c9b77c9fc60e883947513986545f6948d02f7db6875ba66c85b`
 - `atari-7800-ntsc.audio`: SHA-256 `8ba04d5e912f9d191291512dfe3061f2b61e90a62754fa20eb651e4fd918dd74`
 - `atari-7800-ntsc.frames`: SHA-256 `732ff83089ab379542bd5044b2cd4cdcd0f08fe54730ebcd7d3ee29df1685685`

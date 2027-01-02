@@ -23,8 +23,12 @@ use crate::runtime::Atari7800Runtime;
 /// Version 7 preserves the physical POKEY keyboard scan stage.
 /// Version 8 adds the TIA half of a part-finished cartridge audio sample after
 /// the machine.
-const SNAPSHOT_VERSION: u16 = 8;
-/// Still loads: without the mixer's half sample, which is at most 21 us long.
+/// Version 9 stores a cartridge POKEY's paddle scan as one counter and its
+/// charge.
+const SNAPSHOT_VERSION: u16 = 9;
+/// Still loads: POKEY converts the eight paddle counters it used to save.
+const EIGHT_PADDLE_COUNTERS_VERSION: u16 = 8;
+/// Still loads, like version 8 and without the mixer's half sample, which is at most 21 us long.
 const WITHOUT_CARTRIDGE_AUDIO_VERSION: u16 = 7;
 
 /// Borrowing envelope used during encode — avoids cloning the live machine.
@@ -65,7 +69,10 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
             reason: format!("decode failed: {reason}"),
         }
     })?;
-    if !matches!(version, SNAPSHOT_VERSION | WITHOUT_CARTRIDGE_AUDIO_VERSION) {
+    if !matches!(
+        version,
+        SNAPSHOT_VERSION | EIGHT_PADDLE_COUNTERS_VERSION | WITHOUT_CARTRIDGE_AUDIO_VERSION
+    ) {
         return Err(MachineError::InvalidSnapshot {
             reason: format!("unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"),
         });
@@ -76,7 +83,8 @@ pub(crate) fn decode(runtime: &mut Atari7800Runtime, bytes: &[u8]) -> Result<(),
     let (snapshot, rest): (Atari7800RuntimeSnapshotV2, _) =
         postcard::take_from_bytes(bytes).map_err(decode_failed)?;
     debug_assert_eq!(snapshot.version, version);
-    let cartridge_audio: Option<CartridgeAudioMixer> = if version == SNAPSHOT_VERSION {
+    let cartridge_audio: Option<CartridgeAudioMixer> = if version != WITHOUT_CARTRIDGE_AUDIO_VERSION
+    {
         postcard::from_bytes(rest).map_err(decode_failed)?
     } else {
         None
@@ -121,7 +129,7 @@ mod tests {
         );
     }
 
-    /// A version 7 save is a version 8 one without the mixer at the end.
+    /// A version 7 save is a later one without the mixer at the end.
     #[test]
     fn a_save_from_before_the_cartridge_mixer_still_loads() {
         let rom =
