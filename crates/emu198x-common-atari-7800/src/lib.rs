@@ -50,10 +50,12 @@
 
 mod cartridge;
 mod cartridge_audio;
+mod console_rom;
 mod tia_audio;
 
 pub use cartridge::{Cartridge, PokeyLocation};
 pub use cartridge_audio::CartridgeAudioMixer;
+pub use console_rom::ConsoleRom;
 pub use tia_audio::TiaAudio;
 
 pub use emu198x_atari_maria::{Maria, MariaRegion};
@@ -138,6 +140,26 @@ const fn unshadowed(addr: u16) -> u16 {
     }
 }
 
+/// What a bus address selects while MARIA is disabled and decodes the 2600's
+/// map: A12, then A7.
+enum Mode2600 {
+    Tia,
+    Riot,
+    Cartridge,
+}
+
+impl Mode2600 {
+    const fn decode(addr: u16) -> Self {
+        if addr & 0x1000 != 0 {
+            Self::Cartridge
+        } else if addr & 0x0080 != 0 {
+            Self::Riot
+        } else {
+            Self::Tia
+        }
+    }
+}
+
 /// Atari 7800 machine.
 #[derive(Serialize, Deserialize)]
 pub struct Atari7800State {
@@ -151,6 +173,12 @@ pub struct Atari7800State {
     /// still load. See [`Self::cartridge_audio`].
     #[serde(skip)]
     cartridge_audio: CartridgeAudioMixer,
+    /// The console's BIOS, if one is fitted. Without one the machine starts
+    /// where the BIOS would have left it, and `INPTCTRL` does nothing. Saved
+    /// beside this state for the same reason as the mixer. See
+    /// [`Self::console_rom`].
+    #[serde(skip)]
+    console_rom: Option<ConsoleRom>,
     cart: Cartridge,
     #[serde(with = "BigArray")]
     ram_zp: [u8; 192],
@@ -170,6 +198,12 @@ pub struct Atari7800State {
 }
 
 impl Atari7800State {
+    /// Build a console around a cartridge image. An empty image is an empty
+    /// slot, which reads as `$FF`.
+    ///
+    /// # Errors
+    ///
+    /// The image is not a cartridge this crate can model.
     pub fn new(rom: Vec<u8>, region: Atari7800Region) -> Result<Self, String> {
         let cart = Cartridge::from_rom(&rom)?;
         Ok(Self::from_cartridge(cart, region))
@@ -177,9 +211,55 @@ impl Atari7800State {
 
     /// Cold-boot with the installed cartridge and a selected region.
     /// ROM/configuration survive; cartridge banks and RAM return to power-on state.
+    /// The BIOS stays too, unless the region changes: each has its own.
     #[must_use]
     pub fn cold_boot(&self, region: Atari7800Region) -> Self {
-        Self::from_cartridge(self.cart.cold_boot(), region)
+        let mut fresh = Self::from_cartridge(self.cart.cold_boot(), region);
+        if region == self.region {
+            fresh.console_rom = self.console_rom.as_ref().map(ConsoleRom::cold_boot);
+        }
+        fresh
+    }
+
+    /// Fit the console's own BIOS and switch the machine on.
+    ///
+    /// The BIOS then decides what runs. It checks the cartridge's signature
+    /// itself and either starts it or locks the console in 2600 mode.
+    ///
+    /// # Errors
+    ///
+    /// The BIOS is not 4 KB or 16 KB. The machine is then unchanged.
+    pub fn power_on_with_bios(&mut self, bios: Vec<u8>) -> Result<(), String> {
+        let console_rom = ConsoleRom::new(bios)?;
+        *self = self.cold_boot(self.region);
+        self.console_rom = Some(console_rom);
+        Ok(())
+    }
+
+    /// The console's BIOS and its mapping, if one is fitted. Serializing this
+    /// state leaves it out, so save it alongside.
+    #[must_use]
+    pub const fn console_rom(&self) -> Option<&ConsoleRom> {
+        self.console_rom.as_ref()
+    }
+
+    /// Put back what [`Self::console_rom`] returned.
+    ///
+    /// # Errors
+    ///
+    /// The BIOS is not 4 KB or 16 KB. The machine is then unchanged.
+    pub fn restore_console_rom(&mut self, console_rom: Option<ConsoleRom>) -> Result<(), String> {
+        if let Some(console_rom) = &console_rom {
+            console_rom.validate()?;
+        }
+        self.console_rom = console_rom;
+        Ok(())
+    }
+
+    /// Whether anything is in the cartridge slot.
+    #[must_use]
+    pub fn has_cartridge(&self) -> bool {
+        !self.cart.is_blank()
     }
 
     fn from_cartridge(cart: Cartridge, region: Atari7800Region) -> Self {
@@ -199,6 +279,7 @@ impl Atari7800State {
             pokey,
             pokey_location,
             cartridge_audio: CartridgeAudioMixer::default(),
+            console_rom: None,
             cart,
             ram_zp: [0; 192],
             ram_stack: [0; 192],
@@ -239,13 +320,17 @@ impl Atari7800State {
         let old_cpu_halted = self.cpu_halted;
         let old_scanline = self.maria.scan_line();
         self.resolve_bus_address();
-        self.maria.address_in = self.bus_address;
-        self.maria.write_in = !self.cpu_bus_released && !self.cpu.rw;
-        self.maria.write_data_in = self.cpu.data;
-        if self.maria.dma_read_pending() {
-            self.maria.dma_data_in = self.mem_read(self.bus_address);
+        if self.maria_enabled() {
+            self.maria.address_in = self.bus_address;
+            self.maria.write_in = !self.cpu_bus_released && !self.cpu.rw;
+            self.maria.write_data_in = self.cpu.data;
+            if self.maria.dma_read_pending() {
+                self.maria.dma_data_in = self.mem_read(self.bus_address);
+            }
+            self.maria.tick_dma();
+        } else {
+            self.tick_disabled_maria();
         }
-        self.maria.tick_dma();
         self.cpu.nmi = self.maria.nmi;
         self.cpu_bus_released = old_cpu_halted;
         if self.master_clock.is_multiple_of(4) {
@@ -258,7 +343,11 @@ impl Atari7800State {
         }
 
         if self.maria.phi1 {
-            self.cpu_halted = old_halt;
+            self.cpu_halted = old_halt
+                && self
+                    .console_rom
+                    .as_ref()
+                    .is_none_or(ConsoleRom::halt_connected);
             // Sally's execution enable sees the previous HALT sample. On bus
             // return this leaves a complete phase-2 read before CPU advancement.
             if !old_cpu_halted {
@@ -282,7 +371,9 @@ impl Atari7800State {
                 }
             }
         }
-        if self.maria.scan_line() != old_scanline && self.maria.scan_line() == 0 {
+        if !self.maria_enabled() {
+            self.count_field_without_maria();
+        } else if self.maria.scan_line() != old_scanline && self.maria.scan_line() == 0 {
             self.frame_count += 1;
         }
         if let Some(pokey) = &mut self.pokey {
@@ -292,6 +383,70 @@ impl Atari7800State {
             if pokey.buffer_len() > finished {
                 self.cartridge_audio.end_sample();
             }
+        }
+    }
+
+    fn maria_enabled(&self) -> bool {
+        self.console_rom
+            .as_ref()
+            .is_none_or(ConsoleRom::maria_enabled)
+    }
+
+    /// With `MEN` low MARIA is held in reset and has no video, but still
+    /// clocks the CPU, at the slow rate for every address (GCC, *GCC1702B
+    /// Maria Chip Acceptance Specification*, the `MEN` and `PCLKO` pins).
+    fn tick_disabled_maria(&mut self) {
+        self.maria.address_in = 0; // An address that is always slow.
+        self.maria.tick_clock();
+    }
+
+    /// The console makes no MARIA fields in this state, and the TIA's picture
+    /// isn't modelled. Count the time so a host still gets its (black) frames.
+    fn count_field_without_maria(&mut self) {
+        if let Some(console_rom) = &mut self.console_rom {
+            console_rom.idle_ticks += 1;
+            if console_rom.idle_ticks >= self.clocks_per_frame {
+                console_rom.idle_ticks = 0;
+                self.frame_count += 1;
+            }
+        }
+    }
+
+    /// A CPU write with the TIA selected also clocks the `INPTCTRL` latch.
+    /// Losing `MEN` resets MARIA.
+    fn write_console_latch(&mut self, value: u8) {
+        let was_enabled = self.maria_enabled();
+        let Some(console_rom) = &mut self.console_rom else {
+            return;
+        };
+        console_rom.clock_latch(value);
+        if was_enabled && !console_rom.maria_enabled() {
+            console_rom.idle_ticks = 0;
+            self.maria = Maria::new(self.region.maria_region());
+            // The CPU clock carries on. This write is at the start of phase 2
+            // of a slow cycle, so leave the new divider there as well.
+            self.maria.address_in = 0;
+            while !self.maria.phi2 {
+                self.maria.tick_clock();
+            }
+        }
+    }
+
+    /// The console's ROM, while it or the 2600's memory map is in place.
+    fn console_mapping(&self) -> Option<&ConsoleRom> {
+        self.console_rom
+            .as_ref()
+            .filter(|console_rom| !console_rom.stands_aside())
+    }
+
+    /// What answers above `$3FFF`, or where a 2600 cartridge would be.
+    fn read_rom_space(&self, console_rom: &ConsoleRom, addr: u16) -> u8 {
+        if !console_rom.mapped() {
+            self.cart.read(addr)
+        } else if addr >= 0x8000 {
+            console_rom.read(addr)
+        } else {
+            0xFF
         }
     }
 
@@ -305,6 +460,18 @@ impl Atari7800State {
     }
 
     fn mem_read(&mut self, addr: u16) -> u8 {
+        if let Some(console_rom) = self.console_mapping() {
+            if !console_rom.maria_enabled() {
+                return match Mode2600::decode(addr) {
+                    Mode2600::Tia => self.tia_audio.read((addr & 0x1F) as u8),
+                    Mode2600::Riot => self.riot.read(addr),
+                    Mode2600::Cartridge => self.read_rom_space(console_rom, addr),
+                };
+            }
+            if addr >= 0x4000 {
+                return self.read_rom_space(console_rom, addr);
+            }
+        }
         if let (Some(pokey), Some(location)) = (&self.pokey, self.pokey_location) {
             let base = location.base();
             if (base..base + 16).contains(&addr) {
@@ -315,10 +482,10 @@ impl Atari7800State {
         match addr {
             0x0000..=0x001F => self.tia_audio.read(addr as u8),
             0x0020..=0x003F => self.maria.read(addr as u8 - 0x20),
-            0x0040..=0x00FF => self.ram_zp[(addr - 0x40) as usize],
+            0x0040..=0x00FF | 0x2040..=0x20FF => self.ram_zp[((addr & 0xFF) - 0x40) as usize],
             0x0100..=0x011F => self.tia_audio.read((addr & 0x1F) as u8),
             0x0120..=0x013F => self.maria.read((addr & 0x1F) as u8),
-            0x0140..=0x01FF => self.ram_stack[(addr - 0x140) as usize],
+            0x0140..=0x01FF | 0x2140..=0x21FF => self.ram_stack[((addr & 0xFF) - 0x40) as usize],
             0x0200..=0x027F => {
                 if addr & 0x20 != 0 {
                     self.maria.read((addr & 0x1F) as u8)
@@ -351,6 +518,27 @@ impl Atari7800State {
     }
 
     fn mem_write(&mut self, addr: u16, value: u8) {
+        if let Some(console_rom) = self.console_mapping() {
+            if !console_rom.maria_enabled() {
+                let cartridge = !console_rom.mapped();
+                match Mode2600::decode(addr) {
+                    Mode2600::Tia => {
+                        // $20 and up are the 2600's motion registers.
+                        if addr & 0x20 == 0 {
+                            self.tia_audio.write((addr & 0x1F) as u8, value);
+                        }
+                        self.write_console_latch(value);
+                    }
+                    Mode2600::Riot => self.riot.write(addr, value),
+                    Mode2600::Cartridge if cartridge => self.cart.write(addr, value),
+                    Mode2600::Cartridge => {}
+                }
+                return;
+            }
+            if addr >= 0x4000 {
+                return;
+            }
+        }
         if let (Some(pokey), Some(location)) = (&mut self.pokey, self.pokey_location) {
             let base = location.base();
             if (base..base + 16).contains(&addr) {
@@ -358,14 +546,21 @@ impl Atari7800State {
                 return;
             }
         }
+        if addr & 0xFCE0 == 0 {
+            self.write_console_latch(value);
+        }
         let addr = unshadowed(addr);
         match addr {
             0x0000..=0x001F => self.tia_audio.write(addr as u8, value),
             0x0020..=0x003F => {} // MARIA observes native bus pins.
-            0x0040..=0x00FF => self.ram_zp[(addr - 0x40) as usize] = value,
+            0x0040..=0x00FF | 0x2040..=0x20FF => {
+                self.ram_zp[((addr & 0xFF) - 0x40) as usize] = value;
+            }
             0x0100..=0x011F => self.tia_audio.write((addr & 0x1F) as u8, value),
             0x0120..=0x013F => {}
-            0x0140..=0x01FF => self.ram_stack[(addr - 0x140) as usize] = value,
+            0x0140..=0x01FF | 0x2140..=0x21FF => {
+                self.ram_stack[((addr & 0xFF) - 0x40) as usize] = value;
+            }
             0x0200..=0x027F => {
                 if addr & 0x20 != 0 {
                     // MARIA observes native bus pins.
@@ -553,6 +748,20 @@ impl Atari7800State {
     /// and cartridge ROM; `$FF` for TIA / MARIA / RIOT (read side effects).
     #[must_use]
     pub fn peek(&self, addr: u16) -> u8 {
+        if let Some(console_rom) = self.console_mapping() {
+            if !console_rom.maria_enabled() {
+                return match Mode2600::decode(addr) {
+                    Mode2600::Riot if addr & 0x0200 == 0 => {
+                        self.riot.ram()[usize::from(addr & 0x7F)]
+                    }
+                    Mode2600::Cartridge => self.read_rom_space(console_rom, addr),
+                    _ => 0xFF,
+                };
+            }
+            if addr >= 0x4000 {
+                return self.read_rom_space(console_rom, addr);
+            }
+        }
         let addr = unshadowed(addr);
         match addr {
             0x0040..=0x00FF => self.ram_zp[(addr - 0x40) as usize],
