@@ -35,7 +35,8 @@ described in their own repositories. This repository adds the wiring.
 - **TIA in 7800 mode:** audio and the controller fire buttons only. MARIA
   does all the video.
 - **Cartridges:** A78 images are configured from their header: flat ROM,
-  SuperGame banking with its RAM and ExROM options, the Absolute board (*F-18
+  SuperGame banking with its RAM and ExROM options and its nine-bank board
+  (*Alien Brigade* and *Crossbow*), the Absolute board (*F-18
   Hornet*), the Activision board (*Double Dragon* and *Rampage*), and a POKEY
   on the cartridge at `$0440`, `$0450`, `$0800` or `$4000`. Headerless dumps
   fall back on size, for flat ROM and the original SuperGame mapper.
@@ -164,6 +165,11 @@ These are places where I don't know that the machine is right.
   same swing as the TIA. The small bass loss in the coupling capacitors is left
   out.
 
+- **What a plain SuperGame cartridge has at `$4000`.** When the header names
+  nothing there, the last 16 KB bank but one answers. I found no published
+  drawing of the board, but the games need it. With nothing there, *Basketbrawl*,
+  *Meltdown*, *Midnight Mutants*, *Scrapyard Dog* and *Xenophobe* show a black
+  screen, and others draw blocks for their lettering and figures.
 - **The Absolute and Activision boards.** I found no published hardware
   document for either, and no game for them has been run here. The windows and
   bank numbers are where every independent implementation I compared agrees.
@@ -192,10 +198,10 @@ These are places where I don't know that the machine is right.
 
 - **Other cartridge boards.** A78 images that ask for these are refused, with
   an error that names what is missing: Souper, bankset ROM, banked, mirrored
-  or HALT-banked RAM, SuperGame ROMs over 128 KB, EXRAM, RAM on an unbanked
-  cartridge, two POKEYs, and the version 4 header's ADPCM, COVOX and YM2151
-  audio. An older header's YM2151 bit is ignored, so that game runs without
-  the chip's sound.
+  or HALT-banked RAM, SuperGame ROMs over 128 KB apart from the nine-bank
+  board, EXRAM, RAM on an unbanked cartridge, two POKEYs, and the version 4
+  header's ADPCM, COVOX and YM2151 audio. An older header's YM2151 bit is
+  ignored, so that game runs without the chip's sound.
 - **A second controller, keypad and console accessories.** Only the first
   controller is exposed.
   ([emu198x#434](https://github.com/emu198x/emu198x/issues/434))

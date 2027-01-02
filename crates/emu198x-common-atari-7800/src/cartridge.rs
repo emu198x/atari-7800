@@ -15,6 +15,10 @@ const MAGIC: &[u8; 9] = b"ATARI7800";
 const BANK_LEN: usize = 0x4000;
 const ABSOLUTE_LEN: usize = 4 * BANK_LEN;
 const ACTIVISION_LEN: usize = 8 * BANK_LEN;
+const SUPERGAME_LEN: usize = 8 * BANK_LEN;
+/// A SuperGame with a ninth bank, fixed at `$4000` and first in the image:
+/// *Alien Brigade* and *Crossbow*.
+const NINE_BANK_LEN: usize = 9 * BANK_LEN;
 
 /// Saved states hold a variant's position, so new variants go at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,11 +50,18 @@ enum HalfOrder {
     AsInChip,
 }
 
+/// What a SuperGame cartridge has at `$4000`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum SuperGameOption {
+    /// The header names nothing. The last bank but one answers, unless the
+    /// cartridge's POKEY is there. With nothing in this window *Scrapyard Dog*
+    /// and *Meltdown* show a black screen, and *Sentinel* has white blocks for
+    /// its lettering.
     None,
     Ram16K,
+    /// The first bank, which is a ninth one in a [`NINE_BANK_LEN`] image.
     ExRom,
+    /// The last bank but one.
     ExFix,
 }
 
@@ -124,7 +135,10 @@ impl Cartridge {
 
         let capacity = match banking {
             BankingScheme::Flat { base } => 0x1_0000 - usize::from(base),
-            BankingScheme::SuperGame { .. } => 0x2_0000,
+            BankingScheme::SuperGame {
+                option: SuperGameOption::ExRom,
+            } if body.len() == NINE_BANK_LEN => NINE_BANK_LEN,
+            BankingScheme::SuperGame { .. } => SUPERGAME_LEN,
             BankingScheme::Absolute => ABSOLUTE_LEN,
             BankingScheme::Activision { .. } => ACTIVISION_LEN,
         };
@@ -147,6 +161,16 @@ impl Cartridge {
             0
         };
         rom[start..start + body.len()].copy_from_slice(body);
+        if matches!(banking, BankingScheme::SuperGame { .. })
+            && body.len() >= BANK_LEN
+            && body.len().is_power_of_two()
+        {
+            // A smaller ROM leaves the upper bank lines unconnected, so it
+            // repeats and its last bank is still the fixed one.
+            for copy in rom.chunks_exact_mut(body.len()) {
+                copy.copy_from_slice(body);
+            }
+        }
         Ok(Self {
             rom,
             banking,
@@ -168,6 +192,12 @@ impl Cartridge {
         self.pokey
     }
 
+    /// The eight switched banks follow the one fixed at `$4000`, if there is a
+    /// ninth.
+    fn first_switched_bank(&self) -> usize {
+        usize::from(self.rom.len() == NINE_BANK_LEN)
+    }
+
     pub fn read(&self, addr: u16) -> u8 {
         match self.banking {
             BankingScheme::Flat { base } => {
@@ -181,34 +211,21 @@ impl Cartridge {
                 }
             }
             BankingScheme::SuperGame { option } => {
-                if addr >= 0xC000 {
-                    self.rom
-                        .get(7 * 0x4000 + (addr as usize - 0xC000))
-                        .copied()
-                        .unwrap_or(0xFF)
-                } else if addr >= 0x8000 {
-                    self.rom
-                        .get(self.bank * 0x4000 + (addr as usize - 0x8000))
-                        .copied()
-                        .unwrap_or(0xFF)
-                } else if addr >= 0x4000 {
-                    match option {
-                        SuperGameOption::None => 0xFF,
-                        SuperGameOption::Ram16K => self.ram[addr as usize - 0x4000],
-                        SuperGameOption::ExRom => self
-                            .rom
-                            .get(addr as usize - 0x4000)
-                            .copied()
-                            .unwrap_or(0xFF),
-                        SuperGameOption::ExFix => self
-                            .rom
-                            .get(6 * 0x4000 + (addr as usize - 0x4000))
-                            .copied()
-                            .unwrap_or(0xFF),
-                    }
-                } else {
-                    0xFF
-                }
+                let bank = match addr {
+                    0xC000.. => self.first_switched_bank() + 7,
+                    0x8000.. => self.first_switched_bank() + self.bank,
+                    0x4000.. => match option {
+                        SuperGameOption::Ram16K => return self.ram[usize::from(addr) - 0x4000],
+                        SuperGameOption::None if self.pokey == Some(PokeyLocation::Addr4000) => {
+                            return 0xFF;
+                        }
+                        SuperGameOption::None | SuperGameOption::ExFix => 6,
+                        SuperGameOption::ExRom => 0,
+                    },
+                    _ => return 0xFF,
+                };
+                let offset = bank * BANK_LEN + usize::from(addr & 0x3FFF);
+                self.rom.get(offset).copied().unwrap_or(0xFF)
             }
             BankingScheme::Absolute => {
                 let offset = match addr {
@@ -502,6 +519,9 @@ fn layout_from_size(size: usize) -> Result<BankingScheme, String> {
         49_153..=131_072 => Ok(BankingScheme::SuperGame {
             option: SuperGameOption::ExFix,
         }),
+        NINE_BANK_LEN => Ok(BankingScheme::SuperGame {
+            option: SuperGameOption::ExRom,
+        }),
         other => Err(format!("Unsupported cartridge size: {other} bytes")),
     }
 }
@@ -637,11 +657,54 @@ mod tests {
 
     #[test]
     fn a_large_supergame_is_refused_by_name() {
-        for (legacy, len) in [(0x000A, 147_456), (0x0002, 524_288)] {
+        for (legacy, len) in [
+            (0x000A, 163_840),
+            (0x0002, NINE_BANK_LEN),
+            (0x0002, 524_288),
+        ] {
             let error = Cartridge::from_rom(&a78(3, &vec![0; len], legacy, 0, 0, 0))
                 .expect_err("too large");
             assert!(error.starts_with("SuperGame cartridges over"), "{error}");
         }
+    }
+
+    /// `numbered` blocks are 8 KB, so bank n reads as 2n and 2n + 1.
+    #[test]
+    fn nine_banks_put_the_first_at_4000_and_switch_the_rest() {
+        let rom = numbered(NINE_BANK_LEN);
+        for image in [a78(3, &rom, 0x000A, 0, 0, 0), a78(4, &rom, 0, 1, 4, 0), rom] {
+            let mut cart = Cartridge::from_rom(&image).expect("nine banks");
+            for bank in 0..8 {
+                cart.write(0x8000, bank);
+                let first = 2 * (bank + 1);
+                assert_eq!(windows(&cart), [0, 1, first, first + 1, 16, 17]);
+            }
+            assert_eq!(windows(&cart.cold_boot()), [0, 1, 2, 3, 16, 17]);
+        }
+    }
+
+    #[test]
+    fn a_small_supergame_rom_repeats_through_the_banks() {
+        for banks in [2, 4, 8] {
+            let rom = numbered(usize::from(banks) * BANK_LEN);
+            let mut cart = Cartridge::from_rom(&a78(3, &rom, 0x0002, 0, 0, 0)).expect("cart");
+            let pair = |bank: u8| [2 * (bank % banks), 2 * (bank % banks) + 1];
+            for bank in 0..8 {
+                cart.write(0x8000, bank);
+                let expected = [pair(banks - 2), pair(bank), pair(banks - 1)];
+                assert_eq!(windows(&cart), expected.as_flattened(), "{banks} banks");
+            }
+        }
+    }
+
+    #[test]
+    fn a_plain_supergame_has_its_last_bank_but_one_at_4000() {
+        let rom = numbered(SUPERGAME_LEN);
+        let cart = Cartridge::from_rom(&a78(3, &rom, 0x0002, 0, 0, 0)).expect("cart");
+        assert_eq!(windows(&cart)[..2], [12, 13]);
+        // A POKEY there has the whole window.
+        let cart = Cartridge::from_rom(&a78(3, &rom, 0x0003, 0, 0, 0)).expect("cart");
+        assert_eq!(windows(&cart)[..2], [0xFF, 0xFF]);
     }
 
     #[test]

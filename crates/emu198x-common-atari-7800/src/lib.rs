@@ -19,7 +19,7 @@
 //! - **TIA:** two-channel audio and controller fire inputs in 7800 mode.
 //! - **RAM:** 4 KB at `$1800-$27FF`. `$2040-$20FF` also answers as zero page
 //!   and `$2140-$21FF` as the stack, and `$2000-$27FF` repeats to `$3FFF`.
-//! - **Cart:** up to 128 KB; 16 KB / 32 KB / 48 KB flat, or SuperGame,
+//! - **Cart:** up to 144 KB; 16 KB / 32 KB / 48 KB flat, or SuperGame,
 //!   Absolute or Activision banking. See [`Cartridge`].
 //!
 //! # Memory map
