@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.6](https://github.com/emu198x/atari-7800/compare/emu198x-machine-atari-7800-v0.47.5...emu198x-machine-atari-7800-v0.47.6) - 2027-01-02
+
+### Added
+
+- *(common-atari-7800)* plug a light gun or a pair of paddles into either port
+
+### Fixed
+
+- *(atari-7800)* run the SuperGame cartridges that came up black or garbled
+
 ## [0.47.5](https://github.com/emu198x/atari-7800/compare/emu198x-machine-atari-7800-v0.47.4...emu198x-machine-atari-7800-v0.47.5) - 2027-01-02
 
 ### Added
