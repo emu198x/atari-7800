@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.4](https://github.com/emu198x/atari-7800/compare/emu198x-common-atari-7800-v0.47.3...emu198x-common-atari-7800-v0.47.4) - 2027-01-02
+
+### Fixed
+
+- *(atari-7800)* play POKEY's short noise at the right length
+
 ## [0.47.3](https://github.com/emu198x/atari-7800/compare/emu198x-common-atari-7800-v0.47.2...emu198x-common-atari-7800-v0.47.3) - 2026-12-31
 
 ### Added
