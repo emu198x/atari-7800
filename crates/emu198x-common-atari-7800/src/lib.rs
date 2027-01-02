@@ -17,8 +17,8 @@
 //!   320 × 240 framebuffer). See [`emu198x_atari_maria`].
 //! - **RIOT:** I/O and timer (P0 / P1 joystick + console switches).
 //! - **TIA:** two-channel audio and controller fire inputs in 7800 mode.
-//! - **RAM:** 4 KB main at `$1800-$27FF` (mirrored to `$3FFF`), 192 B
-//!   zero-page (`$0040-$00FF`), 192 B stack (`$0140-$01FF`).
+//! - **RAM:** 4 KB at `$1800-$27FF`. `$2040-$20FF` also answers as zero page
+//!   and `$2140-$21FF` as the stack, and `$2000-$27FF` repeats to `$3FFF`.
 //! - **Cart:** up to 128 KB; 16 KB / 32 KB / 48 KB flat, or SuperGame,
 //!   Absolute or Activision banking. See [`Cartridge`].
 //!
@@ -34,7 +34,7 @@
 //! | `$0140-$01FF` | Stack RAM (192 B)                                |
 //! | `$0280-$02FF` | RIOT I/O + timer                                 |
 //! | `$1800-$27FF` | Main RAM (4 KB)                                  |
-//! | `$2800-$3FFF` | Main RAM mirror                                  |
+//! | `$2800-$3FFF` | `$2000-$27FF`, three more times                  |
 //! | `$4000-$FFFF` | Cartridge ROM                                    |
 //!
 //! # Clock model
@@ -119,6 +119,23 @@ pub struct Controller {
     pub button_1: bool,
     /// The second button.
     pub button_2: bool,
+}
+
+/// The address this state keeps a RAM byte under, for any address the byte
+/// answers at; other addresses are unchanged.
+///
+/// `$2000-$27FF` repeats at `$2800`, `$3000` and `$3800`. Within it, `$2040`
+/// to `$20FF` is also zero page and `$2140` to `$21FF` also the stack (Atari,
+/// *7800 Software Guide*, appendix 1). Those two are kept apart from the rest,
+/// under their low addresses.
+const fn unshadowed(addr: u16) -> u16 {
+    if addr & 0xE000 != 0x2000 {
+        return addr;
+    }
+    match addr & 0x07FF {
+        low @ (0x0040..=0x00FF | 0x0140..=0x01FF) => low,
+        low => 0x2000 | low,
+    }
 }
 
 /// Atari 7800 machine.
@@ -294,6 +311,7 @@ impl Atari7800State {
                 return pokey.read((addr - base) as u8);
             }
         }
+        let addr = unshadowed(addr);
         match addr {
             0x0000..=0x001F => self.tia_audio.read(addr as u8),
             0x0020..=0x003F => self.maria.read(addr as u8 - 0x20),
@@ -327,8 +345,8 @@ impl Atari7800State {
             }
             0x0480..=0x04FF => self.riot.read(addr),
             0x0500..=0x17FF => 0xFF,
-            0x1800..=0x3FFF => self.ram_main[((addr - 0x1800) & 0x0FFF) as usize],
-            0x4000..=0xFFFF => self.cart.read(addr),
+            0x1800..=0x27FF => self.ram_main[(addr - 0x1800) as usize],
+            0x2800..=0xFFFF => self.cart.read(addr),
         }
     }
 
@@ -340,6 +358,7 @@ impl Atari7800State {
                 return;
             }
         }
+        let addr = unshadowed(addr);
         match addr {
             0x0000..=0x001F => self.tia_audio.write(addr as u8, value),
             0x0020..=0x003F => {} // MARIA observes native bus pins.
@@ -373,8 +392,8 @@ impl Atari7800State {
             }
             0x0480..=0x04FF => self.riot.write(addr, value),
             0x0500..=0x17FF => {}
-            0x1800..=0x3FFF => self.ram_main[((addr - 0x1800) & 0x0FFF) as usize] = value,
-            0x4000..=0xFFFF => self.cart.write(addr, value),
+            0x1800..=0x27FF => self.ram_main[(addr - 0x1800) as usize] = value,
+            0x2800..=0xFFFF => self.cart.write(addr, value),
         }
     }
 
@@ -534,11 +553,12 @@ impl Atari7800State {
     /// and cartridge ROM; `$FF` for TIA / MARIA / RIOT (read side effects).
     #[must_use]
     pub fn peek(&self, addr: u16) -> u8 {
+        let addr = unshadowed(addr);
         match addr {
             0x0040..=0x00FF => self.ram_zp[(addr - 0x40) as usize],
             0x0140..=0x01FF => self.ram_stack[(addr - 0x140) as usize],
-            0x1800..=0x3FFF => self.ram_main[((addr - 0x1800) & 0x0FFF) as usize],
-            0x4000..=0xFFFF => self.cart.read(addr),
+            0x1800..=0x27FF => self.ram_main[(addr - 0x1800) as usize],
+            0x2800..=0xFFFF => self.cart.read(addr),
             _ => 0xFF,
         }
     }
@@ -591,6 +611,30 @@ mod tests {
             assert_eq!(machine.master_clock % machine.clocks_per_frame, 0);
             assert_eq!(machine.frame_count(), frames + 1);
         }
+    }
+
+    /// Atari, *7800 Software Guide*, appendix 1, entries 5 to 7.
+    #[test]
+    fn each_ram_byte_answers_at_every_address_the_guide_gives_it() {
+        let mut machine =
+            Atari7800State::new(trap_rom_32k(), Atari7800Region::Ntsc).expect("machine");
+        for low in 0..0x0800_u16 {
+            let mut addresses = vec![0x2000 | low, 0x2800 | low, 0x3000 | low, 0x3800 | low];
+            if matches!(low, 0x0040..=0x00FF | 0x0140..=0x01FF) {
+                addresses.push(low);
+            }
+            for (value, &written) in (1..).zip(&addresses) {
+                machine.mem_write(written, value);
+                for &read in &addresses {
+                    assert_eq!(machine.mem_read(read), value, "{written:04x} at {read:04x}");
+                    assert_eq!(machine.peek(read), value, "{written:04x} at {read:04x}");
+                }
+            }
+        }
+        // The other half of the RAM answers once.
+        machine.mem_write(0x1840, 0x5A);
+        machine.mem_write(0x2840, 0xA5);
+        assert_eq!(machine.mem_read(0x1840), 0x5A);
     }
 
     fn trap_rom_32k() -> Vec<u8> {
@@ -1577,8 +1621,9 @@ mod tests {
         sys.mem_write(0x0040, 0x55);
         assert_eq!(sys.mem_read(0x0040), 0x55);
         sys.mem_write(0x1800, 0x66);
+        sys.mem_write(0x2000, 0x77);
         assert_eq!(sys.mem_read(0x1800), 0x66);
-        assert_eq!(sys.mem_read(0x2800), 0x66);
+        assert_eq!(sys.mem_read(0x2800), 0x77);
         assert_eq!(sys.mem_read(0x8000), 0x4C);
     }
 
