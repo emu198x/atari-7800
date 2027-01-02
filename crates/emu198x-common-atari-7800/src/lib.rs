@@ -51,11 +51,13 @@
 mod cartridge;
 mod cartridge_audio;
 mod console_rom;
+mod controller_ports;
 mod tia_audio;
 
 pub use cartridge::{Cartridge, PokeyLocation};
 pub use cartridge_audio::CartridgeAudioMixer;
 pub use console_rom::ConsoleRom;
+pub use controller_ports::{ControllerPorts, PortDevice};
 pub use tia_audio::TiaAudio;
 
 pub use emu198x_atari_maria::{Maria, MariaRegion};
@@ -179,6 +181,10 @@ pub struct Atari7800State {
     /// [`Self::console_rom`].
     #[serde(skip)]
     console_rom: Option<ConsoleRom>,
+    /// What is in the two controller ports. Saved beside this state for the
+    /// same reason as the mixer. See [`Self::controller_ports`].
+    #[serde(skip)]
+    ports: ControllerPorts,
     cart: Cartridge,
     #[serde(with = "BigArray")]
     ram_zp: [u8; 192],
@@ -211,13 +217,17 @@ impl Atari7800State {
 
     /// Cold-boot with the installed cartridge and a selected region.
     /// ROM/configuration survive; cartridge banks and RAM return to power-on state.
-    /// The BIOS stays too, unless the region changes: each has its own.
+    /// The BIOS stays too, unless the region changes: each has its own. So does
+    /// whatever is in the controller ports, with nothing held on it.
     #[must_use]
     pub fn cold_boot(&self, region: Atari7800Region) -> Self {
         let mut fresh = Self::from_cartridge(self.cart.cold_boot(), region);
         if region == self.region {
             fresh.console_rom = self.console_rom.as_ref().map(ConsoleRom::cold_boot);
         }
+        fresh.ports = self.ports.cold_boot();
+        fresh.release_controller(1);
+        fresh.release_controller(2);
         fresh
     }
 
@@ -280,6 +290,7 @@ impl Atari7800State {
             pokey_location,
             cartridge_audio: CartridgeAudioMixer::default(),
             console_rom: None,
+            ports: ControllerPorts::default(),
             cart,
             ram_zp: [0; 192],
             ram_stack: [0; 192],
@@ -330,6 +341,15 @@ impl Atari7800State {
             self.maria.tick_dma();
         } else {
             self.tick_disabled_maria();
+        }
+        if self.ports.has_light_gun() {
+            let new_line = self.maria.scan_line() != old_scanline;
+            self.ports.watch_beam(
+                self.master_clock,
+                new_line,
+                &self.maria,
+                self.region.maria_region(),
+            );
         }
         self.cpu.nmi = self.maria.nmi;
         self.cpu_bus_released = old_cpu_halted;
@@ -463,7 +483,7 @@ impl Atari7800State {
         if let Some(console_rom) = self.console_mapping() {
             if !console_rom.maria_enabled() {
                 return match Mode2600::decode(addr) {
-                    Mode2600::Tia => self.tia_audio.read((addr & 0x1F) as u8),
+                    Mode2600::Tia => self.read_tia((addr & 0x1F) as u8),
                     Mode2600::Riot => self.riot.read(addr),
                     Mode2600::Cartridge => self.read_rom_space(console_rom, addr),
                 };
@@ -480,17 +500,17 @@ impl Atari7800State {
         }
         let addr = unshadowed(addr);
         match addr {
-            0x0000..=0x001F => self.tia_audio.read(addr as u8),
+            0x0000..=0x001F => self.read_tia(addr as u8),
             0x0020..=0x003F => self.maria.read(addr as u8 - 0x20),
             0x0040..=0x00FF | 0x2040..=0x20FF => self.ram_zp[((addr & 0xFF) - 0x40) as usize],
-            0x0100..=0x011F => self.tia_audio.read((addr & 0x1F) as u8),
+            0x0100..=0x011F => self.read_tia((addr & 0x1F) as u8),
             0x0120..=0x013F => self.maria.read((addr & 0x1F) as u8),
             0x0140..=0x01FF | 0x2140..=0x21FF => self.ram_stack[((addr & 0xFF) - 0x40) as usize],
             0x0200..=0x027F => {
                 if addr & 0x20 != 0 {
                     self.maria.read((addr & 0x1F) as u8)
                 } else {
-                    self.tia_audio.read((addr & 0x1F) as u8)
+                    self.read_tia((addr & 0x1F) as u8)
                 }
             }
             0x0280..=0x02FF => self.riot.read(addr),
@@ -500,14 +520,14 @@ impl Atari7800State {
                 } else if addr & 0x20 != 0 {
                     self.maria.read((addr & 0x1F) as u8)
                 } else {
-                    self.tia_audio.read((addr & 0x1F) as u8)
+                    self.read_tia((addr & 0x1F) as u8)
                 }
             }
             0x0400..=0x047F => {
                 if addr & 0x20 != 0 {
                     self.maria.read((addr & 0x1F) as u8)
                 } else {
-                    self.tia_audio.read((addr & 0x1F) as u8)
+                    self.read_tia((addr & 0x1F) as u8)
                 }
             }
             0x0480..=0x04FF => self.riot.read(addr),
@@ -515,6 +535,19 @@ impl Atari7800State {
             0x1800..=0x27FF => self.ram_main[(addr - 0x1800) as usize],
             0x2800..=0xFFFF => self.cart.read(addr),
         }
+    }
+
+    fn read_tia(&self, register: u8) -> u8 {
+        self.ports
+            .read(register, self.master_clock)
+            .unwrap_or_else(|| self.tia_audio.read(register))
+    }
+
+    fn write_tia(&mut self, register: u8, value: u8) {
+        if register == 0x01 {
+            self.ports.write_vblank(value, self.master_clock);
+        }
+        self.tia_audio.write(register, value);
     }
 
     fn mem_write(&mut self, addr: u16, value: u8) {
@@ -525,7 +558,7 @@ impl Atari7800State {
                     Mode2600::Tia => {
                         // $20 and up are the 2600's motion registers.
                         if addr & 0x20 == 0 {
-                            self.tia_audio.write((addr & 0x1F) as u8, value);
+                            self.write_tia((addr & 0x1F) as u8, value);
                         }
                         self.write_console_latch(value);
                     }
@@ -551,12 +584,12 @@ impl Atari7800State {
         }
         let addr = unshadowed(addr);
         match addr {
-            0x0000..=0x001F => self.tia_audio.write(addr as u8, value),
+            0x0000..=0x001F => self.write_tia(addr as u8, value),
             0x0020..=0x003F => {} // MARIA observes native bus pins.
             0x0040..=0x00FF | 0x2040..=0x20FF => {
                 self.ram_zp[((addr & 0xFF) - 0x40) as usize] = value;
             }
-            0x0100..=0x011F => self.tia_audio.write((addr & 0x1F) as u8, value),
+            0x0100..=0x011F => self.write_tia((addr & 0x1F) as u8, value),
             0x0120..=0x013F => {}
             0x0140..=0x01FF | 0x2140..=0x21FF => {
                 self.ram_stack[((addr & 0xFF) - 0x40) as usize] = value;
@@ -565,7 +598,7 @@ impl Atari7800State {
                 if addr & 0x20 != 0 {
                     // MARIA observes native bus pins.
                 } else {
-                    self.tia_audio.write((addr & 0x1F) as u8, value);
+                    self.write_tia((addr & 0x1F) as u8, value);
                 }
             }
             0x0280..=0x02FF => self.riot.write(addr, value),
@@ -575,14 +608,14 @@ impl Atari7800State {
                 } else if addr & 0x20 != 0 {
                     // MARIA observes native bus pins.
                 } else {
-                    self.tia_audio.write((addr & 0x1F) as u8, value);
+                    self.write_tia((addr & 0x1F) as u8, value);
                 }
             }
             0x0400..=0x047F => {
                 if addr & 0x20 != 0 {
                     // MARIA observes native bus pins.
                 } else {
-                    self.tia_audio.write((addr & 0x1F) as u8, value);
+                    self.write_tia((addr & 0x1F) as u8, value);
                 }
             }
             0x0480..=0x04FF => self.riot.write(addr, value),
@@ -657,7 +690,7 @@ impl Atari7800State {
     /// [`set_controller`](Self::set_controller) for either player.
     #[allow(clippy::fn_params_excessive_bools)]
     pub fn set_joystick(&mut self, up: bool, down: bool, left: bool, right: bool) {
-        self.set_directions(4, [up, down, left, right]);
+        self.set_directions(1, [up, down, left, right]);
     }
 
     /// Set everything held on the controller in `port`: 1 is the left socket,
@@ -667,23 +700,83 @@ impl Atari7800State {
     /// player 2 in bits 0-3, each in the order up, down, left, right (Atari,
     /// *Stella Programmer's Guide*, 1979, the table for reading `SWCHA`). The
     /// buttons are read through the TIA.
+    ///
+    /// A light gun has only its trigger, which is `button_1`. A pair of paddles
+    /// has two buttons: the first paddle's is `right` and the second's `left`.
+    /// The controls that the device in the port lacks are ignored.
     pub fn set_controller(&mut self, port: u8, held: Controller) {
-        let shift = match port {
-            1 => 4,
-            2 => 0,
-            _ => return,
-        };
-        self.set_directions(shift, [held.up, held.down, held.left, held.right]);
+        if !matches!(port, 1 | 2) {
+            return;
+        }
+        if self.ports.device(port) == Some(PortDevice::LightGun) {
+            self.drive_directions(port, [!held.button_1, false, false, false]);
+            return;
+        }
+        self.set_directions(port, [held.up, held.down, held.left, held.right]);
         self.tia_audio.set_button(port, 1, held.button_1);
         self.tia_audio.set_button(port, 2, held.button_2);
     }
 
-    /// Set one controller's four directions, leaving the other's alone.
-    fn set_directions(&mut self, shift: u8, held: [bool; 4]) {
+    /// Put `device` in `port` (1, the left socket, or 2) in place of what is
+    /// there. Both start with a ProLine controller. Any other port is ignored.
+    pub fn set_port_device(&mut self, port: u8, device: PortDevice) {
+        self.ports.fit(port, device);
+        self.release_controller(port);
+    }
+
+    /// What is in `port`, or `None` if there is no such port.
+    #[must_use]
+    pub fn port_device(&self, port: u8) -> Option<PortDevice> {
+        self.ports.device(port)
+    }
+
+    /// Turn a paddle of the pair in `port`. `position` is 0 at the clockwise
+    /// end, which moves a paddle right, and 255 at the other. Ignored unless
+    /// the port holds paddles.
+    pub fn set_paddle(&mut self, port: u8, second: bool, position: u8) {
+        self.ports.turn_paddle(port, second, position);
+    }
+
+    /// Point the light gun in `port` at a pixel of [`Self::framebuffer`], or
+    /// away from the screen. Ignored unless the port holds a gun.
+    pub fn set_light_gun_aim(&mut self, port: u8, at: Option<(u16, u16)>) {
+        self.ports.aim(port, at);
+    }
+
+    /// Both controller ports. Serializing this state leaves them out, so save
+    /// them alongside.
+    #[must_use]
+    pub const fn controller_ports(&self) -> &ControllerPorts {
+        &self.ports
+    }
+
+    /// Put back what [`Self::controller_ports`] returned.
+    pub fn restore_controller_ports(&mut self, ports: ControllerPorts) {
+        self.ports = ports;
+    }
+
+    fn release_controller(&mut self, port: u8) {
+        self.set_controller(port, Controller::default());
+    }
+
+    /// Set the directions held on `port`, of those its device has.
+    fn set_directions(&mut self, port: u8, held: [bool; 4]) {
+        let [_, _, left, right] = held;
+        match self.ports.device(port) {
+            Some(PortDevice::Controller) => self.drive_directions(port, held),
+            Some(PortDevice::Paddles) => self.drive_directions(port, [false, false, left, right]),
+            Some(PortDevice::LightGun) | None => {}
+        }
+    }
+
+    /// Pull one port's four direction lines low, or let them go, leaving the
+    /// other port's alone.
+    fn drive_directions(&mut self, port: u8, low: [bool; 4]) {
+        let shift = if port == 1 { 4 } else { 0 };
         let mut val = self.riot.input_a | (0x0F << shift);
-        for (bit, held) in held.into_iter().enumerate() {
-            if held {
-                val &= !(1 << (usize::from(shift) + bit));
+        for (bit, low) in low.into_iter().enumerate() {
+            if low {
+                val &= !(1 << (shift + bit));
             }
         }
         self.riot.input_a = val;
