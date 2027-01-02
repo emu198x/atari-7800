@@ -320,7 +320,24 @@ impl MachineCore for Atari7800Runtime {
         session: &mut emu198x_shell::HeadlessSession<Self, Q>,
         machine: &str,
     ) -> Result<emu198x_shell::VariantSwitched, emu198x_shell::LoaderError> {
-        emu198x_shell::swap_variant(session, machine)
+        if !session.machine().skip_bios {
+            return emu198x_shell::swap_variant(session, machine);
+        }
+        // Without a BIOS there is no firmware to read, so nothing in the ROM
+        // folder can stop the switch.
+        let failed =
+            |error: &dyn std::fmt::Display| emu198x_shell::LoaderError::Failed(error.to_string());
+        let model = emu198x_shell::variants::model_from_id::<Self>(machine)
+            .map_err(|error| failed(&error))?;
+        session
+            .swap_machine(model, &emu198x_shell::FirmwareSet::new())
+            .map_err(|error| failed(&error))?;
+        let profile = session.machine().profile();
+        Ok(emu198x_shell::VariantSwitched {
+            machine: machine.to_owned(),
+            profile_id: profile.profile_id.as_str().to_owned(),
+            display_name: profile.display_name.to_string(),
+        })
     }
 
     fn profile(&self) -> &MachineProfile {
