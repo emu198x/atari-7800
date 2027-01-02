@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.5](https://github.com/emu198x/atari-7800/compare/emu198x-machine-atari-7800-pal-v0.47.4...emu198x-machine-atari-7800-pal-v0.47.5) - 2027-01-02
+
+### Added
+
+- *(common-atari-7800)* start the console from its own BIOS
+
+### Fixed
+
+- *(atari-7800)* answer RAM at all of its shadow addresses
+
 ## [0.47.4](https://github.com/emu198x/atari-7800/compare/emu198x-machine-atari-7800-pal-v0.47.3...emu198x-machine-atari-7800-pal-v0.47.4) - 2027-01-02
 
 ### Dependencies

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.6](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.48.5...emu198x-runtime-atari-7800-v0.48.6) - 2027-01-02
+
+### Added
+
+- *(runtime-atari-7800)* accept the console's BIOS as optional firmware
+- *(common-atari-7800)* start the console from its own BIOS
+
+### Fixed
+
+- *(atari-7800)* answer RAM at all of its shadow addresses
+
 ## [0.48.5](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.48.4...emu198x-runtime-atari-7800-v0.48.5) - 2027-01-02
 
 ### Fixed
