@@ -156,6 +156,13 @@ impl Cartridge {
         })
     }
 
+    /// Whether this reads the same as an empty slot.
+    pub(crate) fn is_blank(&self) -> bool {
+        matches!(self.banking, BankingScheme::Flat { .. })
+            && self.pokey.is_none()
+            && self.rom.iter().all(|&byte| byte == 0xFF)
+    }
+
     #[must_use]
     pub const fn pokey_location(&self) -> Option<PokeyLocation> {
         self.pokey

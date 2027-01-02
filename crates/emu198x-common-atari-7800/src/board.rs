@@ -16,7 +16,8 @@ impl<B: Atari7800Board> Serialize for Atari7800Core<B> {
     }
 }
 impl<B: Atari7800Board> Atari7800Core<B> {
-    /// Construct this fixed board from a cartridge image.
+    /// Construct this fixed board from a cartridge image, or an empty one for
+    /// an empty slot.
     pub fn new(rom: Vec<u8>) -> Result<Self, String> {
         Ok(Self {
             state: Atari7800State::new(rom, B::REGION)?,
@@ -88,6 +89,31 @@ impl<B: Atari7800Board> Atari7800Core<B> {
     /// Delegate to the unchanged hardware state.
     pub fn restore_cartridge_audio(&mut self, mixer: CartridgeAudioMixer) {
         self.state.restore_cartridge_audio(mixer);
+    }
+    /// Fit the console's own BIOS and switch the machine on. See
+    /// [`Atari7800State::power_on_with_bios`].
+    ///
+    /// # Errors
+    ///
+    /// The BIOS is not 4 KB or 16 KB. The machine is then unchanged.
+    pub fn power_on_with_bios(&mut self, bios: Vec<u8>) -> Result<(), String> {
+        self.state.power_on_with_bios(bios)
+    }
+    /// The console's BIOS and its mapping, if one is fitted.
+    pub const fn console_rom(&self) -> Option<&ConsoleRom> {
+        self.state.console_rom()
+    }
+    /// Put back what [`Self::console_rom`] returned.
+    ///
+    /// # Errors
+    ///
+    /// The BIOS is not 4 KB or 16 KB. The machine is then unchanged.
+    pub fn restore_console_rom(&mut self, console_rom: Option<ConsoleRom>) -> Result<(), String> {
+        self.state.restore_console_rom(console_rom)
+    }
+    /// Whether anything is in the cartridge slot.
+    pub fn has_cartridge(&self) -> bool {
+        self.state.has_cartridge()
     }
     /// Delegate to the unchanged hardware state.
     pub fn audio_sample_rate(&self) -> u32 {

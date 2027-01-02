@@ -50,12 +50,45 @@ described in their own repositories. This repository adds the wiring.
   two-button controllers and the console switches, a snapshot format and a runtime that produces frames
   and audio packets for a host.
 
-There is no BIOS. The profile calls the machine "BIOS-less in v1" and it
-needs a cartridge.
-
 The two boards are the NTSC and PAL machines. The source makes no distinction
 between revisions of the 7800 or its chips, and I have not checked whether
 any revision behaves differently.
+
+## Starting from the console's own BIOS
+
+The machine starts a cartridge directly unless you give it a BIOS dump. With
+one, `power_on_with_bios` in the board crates or the optional firmware
+`atari-7800-bios` in the runtime starts it as the console does: at the BIOS's
+reset vector, with MARIA off, the BIOS at `$8000-$FFFF` and `INPTCTRL`
+unlocked. No dump is included.
+
+| Region | Size | SHA-1 | What it does |
+|---|---|---|---|
+| NTSC | 4 KB | `d9d134bb6b36907c615a594cc7688f7bfcef5b43` | Shows the Atari logo while it checks the cartridge's signature |
+| NTSC | 16 KB | `14584b1eafe9721804782d4b1ac3a4a7313e455f` | As the PAL one below. MAME marks it as a prototype, with a question mark |
+| PAL | 16 KB | `5a140136a16d1d83e4ff32a19409ca376a8df874` | Starts a 7800 cartridge at once, and its built-in *Asteroids* with an empty slot |
+
+The BIOS makes its own decisions: nothing here checks a signature or keeps a
+list of games. It puts the console in 2600 mode for a 2600 cartridge, for one
+that fails its check and, on NTSC, for an empty slot. The CPU and the sound
+then carry on with the 2600's memory map, but **the screen is black**, because
+this machine has no 2600 picture. The runtime's `console.mode` query then says
+`2600`.
+
+The mapping comes from the consoles' schematics (Atari, C025231-001 revision
+A, 1984; Atari Japan, C070854 revision 2, 1986):
+
+- `INPTCTRL` is a six-bit latch. D0 locks it, D1 enables MARIA, D2 selects the
+  cartridge instead of the BIOS and D3 is for the TIA's picture.
+- A write to any TIA register reaches it, not only one to `$01`.
+- The BIOS is selected by A15 alone, so a 4 KB part repeats eight times.
+- Two of its bits keep `HALT` from the CPU until the second write.
+- Only the power switch clears it. The console's Reset switch is an input the
+  game reads, so the emulator's reset is a power cycle.
+
+GCC's *GCC1702B Maria Chip Acceptance Specification* gives the rest: with its
+enable pin low, MARIA is held in reset without video, runs the CPU at 1.19 MHz
+and decodes the 2600's memory map.
 
 ## Using it
 
@@ -96,6 +129,8 @@ hardware source of their own, so most rows say what the test does.
 |---|---|---|
 | Boots, reads its reset vector, walks a display list list over DMA and draws a frame, on project-owned synthetic cartridges | common, runtime, both boards | The tests' own expectations. They need no firmware or commercial cartridge |
 | Boot of a real cartridge | common | The test is `#[ignore]`d and needs a cartridge you supply; it checks that the frame shows several colours, as a sign the display list is walked |
+| The BIOS's mapping, lock, memory maps and hand-over, with saves, resets and region changes | common, runtime | The schematics and GCC's specification, on a BIOS written for the tests |
+| Atari's own BIOS: the logo, a signed cartridge, one with a changed signature, and PAL *Asteroids* | common | The tests are `#[ignore]`d and need the dumps and a cartridge. They check the pictures' colours and the mode the BIOS chose |
 | Display list interrupts reach an executed handler and the pixels | common | The tests' own expectations |
 | Frozen state and output of the original engine (frames, audio samples, state) for both regions | runtime | Captures taken from the engine before this repository was split out, at commit `056bf9b7f`. This guards against change; it is not a comparison with hardware |
 | Absolute and Activision banking: every window through every bank, which writes switch, and a program that switches banks on both consoles, with save, restore and reset | common, runtime | The tests' own expectations, on synthetic images whose every 8 KB block holds its own number |
@@ -164,14 +199,16 @@ These are places where I don't know that the machine is right.
 - **A second controller, keypad and console accessories.** Only the first
   controller is exposed.
   ([emu198x#434](https://github.com/emu198x/emu198x/issues/434))
-- **The BIOS overlay.** No supplied BIOS is used.
-  ([emu198x#436](https://github.com/emu198x/emu198x/issues/436))
+- **The few cycles around MARIA being switched on.** The CPU carries on at
+  once. I found no measurement of the real delay.
+- **`WSYNC` while MARIA is off.** The TIA's own one doesn't stop the CPU, so a
+  program in 2600 mode runs without line timing.
 - **The High Score Cartridge.**
   ([emu198x#437](https://github.com/emu198x/emu198x/issues/437))
 - **The XG-1 light gun and paddles.**
   ([emu198x#438](https://github.com/emu198x/emu198x/issues/438))
-- **The 7800's Atari 2600 compatibility mode.** Emu198x has a separate 2600
-  emulator.
+- **The 7800's Atari 2600 picture.** The BIOS can choose 2600 mode, but the
+  screen is then black. Emu198x has a separate 2600 emulator.
   ([emu198x#2533](https://github.com/emu198x/emu198x/issues/2533))
 
 ## Reporting a difference from real hardware
