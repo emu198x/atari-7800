@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.7](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.48.6...emu198x-runtime-atari-7800-v0.48.7) - 2027-01-02
+
+### Added
+
+- *(runtime-atari-7800)* aim a light gun and turn paddles from host input
+- *(common-atari-7800)* plug a light gun or a pair of paddles into either port
+
+### Fixed
+
+- *(atari-7800)* run the SuperGame cartridges that came up black or garbled
+- *(runtime-atari-7800)* change region without reading a BIOS that isn't wanted
+
 ## [0.48.6](https://github.com/emu198x/atari-7800/compare/emu198x-runtime-atari-7800-v0.48.5...emu198x-runtime-atari-7800-v0.48.6) - 2027-01-02
 
 ### Added
